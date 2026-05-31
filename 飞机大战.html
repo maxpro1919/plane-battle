@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>飞机大战 - 星际守护者</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+    <div id="game-container">
+        <!-- 主菜单 -->
+        <div id="main-menu" class="menu active">
+            <div class="game-title">
+                <h1>飞机大战</h1>
+                <h2>星际守护者</h2>
+            </div>
+            <div class="menu-buttons">
+                <button id="start-game">开始游戏</button>
+                <button id="two-player-game">双人游戏</button>
+                <button id="settings">设置</button>
+                <button id="leaderboard">排行榜</button>
+            </div>
+            <div class="game-description">
+                <p>保卫地球，击退外星入侵者！</p>
+            </div>
+        </div>
+
+        <!-- 双人游戏模式选择 -->
+        <div id="two-player-mode" class="menu">
+            <h2>选择双人游戏模式</h2>
+            <div class="mode-list">
+                <div class="mode-item" data-mode="coop">
+                    <div class="mode-name">合作模式</div>
+                    <div class="mode-description">两名玩家合作对抗AI敌人，共同完成关卡</div>
+                </div>
+                <div class="mode-item" data-mode="vs">
+                    <div class="mode-name">对抗模式</div>
+                    <div class="mode-description">两名玩家相互对抗，通过击败对方获取积分</div>
+                </div>
+            </div>
+            <div class="menu-buttons">
+                <button id="back-from-two-player">返回</button>
+                <button id="start-two-player">开始游戏</button>
+            </div>
+        </div>
+
+        <!-- 角色选择菜单 -->
+        <div id="character-select" class="menu">
+            <h2>选择角色</h2>
+            <div class="character-list">
+                <div class="character-item" data-character="default">
+                    <div class="character-name">默认战机</div>
+                    <div class="character-description">平衡型战机，各项属性均衡</div>
+                </div>
+                <div class="character-item" data-character="speed">
+                    <div class="character-name">速度型战机</div>
+                    <div class="character-description">移动速度快，适合闪避</div>
+                </div>
+                <div class="character-item" data-character="power">
+                    <div class="character-name">火力型战机</div>
+                    <div class="character-description">伤害高，适合正面突破</div>
+                </div>
+            </div>
+            <div class="menu-buttons">
+                <button id="back-from-character">返回</button>
+                <button id="next-to-level">下一步</button>
+            </div>
+        </div>
+
+        <!-- 关卡选择菜单 -->
+        <div id="level-select" class="menu">
+            <h2>选择关卡</h2>
+            <div class="level-list">
+                <div class="level-item" data-level="1">
+                    <div class="level-number">1</div>
+                    <div class="level-name">入门训练</div>
+                    <div class="level-description">简单的敌人，适合新手</div>
+                </div>
+                <div class="level-item" data-level="2">
+                    <div class="level-number">2</div>
+                    <div class="level-name">外星入侵</div>
+                    <div class="level-description">更多敌人，开始挑战</div>
+                </div>
+                <div class="level-item" data-level="3">
+                    <div class="level-number">3</div>
+                    <div class="level-name">BOSS挑战</div>
+                    <div class="level-description">面对强大的BOSS</div>
+                </div>
+                <div class="level-item" data-level="4">
+                    <div class="level-number">4</div>
+                    <div class="level-name">星际战争</div>
+                    <div class="level-description">激烈的星际大战</div>
+                </div>
+                <div class="level-item" data-level="5">
+                    <div class="level-number">5</div>
+                    <div class="level-name">最终决战</div>
+                    <div class="level-description">终极BOSS战</div>
+                </div>
+            </div>
+            <div class="menu-buttons">
+                <button id="back-from-level">返回</button>
+                <button id="start-level">开始游戏</button>
+            </div>
+        </div>
+
+        <!-- 胜利界面 -->
+        <div id="victory" class="menu">
+            <h2>关卡胜利！</h2>
+            <div class="victory-score">得分: <span id="victory-score">0</span></div>
+            <div class="victory-time">时间: <span id="victory-time">0</span></div>
+            <div class="menu-buttons">
+                <button id="next-level">下一关</button>
+                <button id="restart-level">重新开始</button>
+                <button id="back-to-main-victory">返回主菜单</button>
+            </div>
+        </div>
+
+        <!-- 游戏界面 -->
+        <div id="game-play" class="menu">
+            <div class="game-info">
+                <div class="score">分数: <span id="score">0</span></div>
+                <div class="lives">生命: <span id="lives">3</span></div>
+                <div class="wave">波次: <span id="wave">1</span></div>
+                <div class="power">技能: <span id="skill-cooldown">就绪</span></div>
+            </div>
+            <canvas id="gameCanvas" width="800" height="600"></canvas>
+            <div class="game-controls">
+                <button id="pause-game">暂停</button>
+                <button id="surrender">投降</button>
+            </div>
+        </div>
+
+        <!-- 暂停菜单 -->
+        <div id="pause-menu" class="menu">
+            <h2>游戏暂停</h2>
+            <div class="menu-buttons">
+                <button id="resume-game">继续游戏</button>
+                <button id="restart-game">重新开始</button>
+                <button id="back-to-menu">返回主菜单</button>
+            </div>
+        </div>
+
+        <!-- 游戏结束菜单 -->
+        <div id="game-over" class="menu">
+            <h2>游戏结束</h2>
+            <div class="final-score">最终得分: <span id="final-score">0</span></div>
+            <div class="high-score">最高分: <span id="high-score">0</span></div>
+            <div class="menu-buttons">
+                <button id="play-again">再玩一次</button>
+                <button id="back-to-main">返回主菜单</button>
+            </div>
+        </div>
+
+        <!-- 设置菜单 -->
+        <div id="settings-menu" class="menu">
+            <h2>设置</h2>
+            <div class="setting-item">
+                <label for="sound">音效</label>
+                <input type="checkbox" id="sound" checked>
+            </div>
+            <div class="setting-item">
+                <label for="music">音乐</label>
+                <input type="checkbox" id="music" checked>
+            </div>
+            <div class="setting-item">
+                <label for="difficulty">难度</label>
+                <select id="difficulty">
+                    <option value="easy">简单</option>
+                    <option value="normal" selected>普通</option>
+                    <option value="hard">困难</option>
+                </select>
+            </div>
+            <button id="save-settings">保存设置</button>
+            <button id="back-from-settings">返回</button>
+        </div>
+
+        <!-- 排行榜菜单 -->
+        <div id="leaderboard-menu" class="menu">
+            <h2>排行榜</h2>
+            <div id="leaderboard-list">
+                <!-- 排行榜内容将通过JavaScript动态生成 -->
+            </div>
+            <button id="back-from-leaderboard">返回</button>
+        </div>
+
+        <!-- 成就展馆 -->
+        <div id="achievement-gallery" class="menu">
+            <h2>成就展馆</h2>
+            <div class="achievement-stats">
+                <div class="stat-item">
+                    <span class="stat-label">已解锁成就:</span>
+                    <span id="unlocked-count" class="stat-value">0</span>
+                </div>
+                <div class="stat-item">
+                    <span class="stat-label">成就点数:</span>
+                    <span id="achievement-points" class="stat-value">0</span>
+                </div>
+            </div>
+            <div id="achievement-list">
+                <!-- 成就内容将通过JavaScript动态生成 -->
+            </div>
+            <button id="back-from-achievement">返回</button>
+        </div>
+    </div>
+
+    <script src="js/utils.js"></script>
+    <script src="js/audio.js"></script>
+    <script src="js/bullet.js"></script>
+    <script src="js/player.js"></script>
+    <script src="js/enemy.js"></script>
+    <script src="js/boss.js"></script>
+    <script src="js/powerup.js"></script>
+    <script src="js/game.js"></script>
+
+    <!-- 移动端触摸控件 -->
+    <style>
+        #touch-controls {
+            display: none;
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            z-index: 1000;
+            padding: 10px 16px 20px;
+            pointer-events: none;
+        }
+        #touch-controls .tc-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+        }
+        #touch-controls .tc-dpad {
+            display: grid;
+            grid-template-areas: '. up .' 'left . right' '. down .';
+            grid-template-columns: 60px 60px 60px;
+            grid-template-rows: 60px 60px 60px;
+            gap: 4px;
+            pointer-events: auto;
+        }
+        #touch-controls .tc-btn {
+            width: 60px;
+            height: 60px;
+            border-radius: 14px;
+            border: 1px solid rgba(255,255,255,0.25);
+            background: rgba(255,255,255,0.08);
+            color: #fff;
+            font-size: 22px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #touch-controls .tc-btn:active {
+            background: rgba(99,102,241,0.5);
+            border-color: rgba(99,102,241,0.7);
+        }
+        #touch-controls .tc-btn.up { grid-area: up; }
+        #touch-controls .tc-btn.down { grid-area: down; }
+        #touch-controls .tc-btn.left { grid-area: left; }
+        #touch-controls .tc-btn.right { grid-area: right; }
+        #touch-controls .tc-actions {
+            display: flex;
+            gap: 10px;
+            pointer-events: auto;
+            align-items: flex-end;
+        }
+        #touch-controls .tc-fire {
+            width: 75px;
+            height: 75px;
+            border-radius: 50%;
+            border: 2px solid rgba(255,80,80,0.5);
+            background: rgba(255,60,60,0.2);
+            color: #fff;
+            font-size: 15px;
+            font-weight: 700;
+            letter-spacing: 1px;
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #touch-controls .tc-fire:active {
+            background: rgba(255,60,60,0.6);
+            border-color: #ff4444;
+        }
+        #touch-controls .tc-skill {
+            width: 55px;
+            height: 55px;
+            border-radius: 50%;
+            border: 1px solid rgba(160,120,255,0.5);
+            background: rgba(139,92,246,0.2);
+            color: #c7b8ff;
+            font-size: 12px;
+            font-weight: 700;
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #touch-controls .tc-skill:active {
+            background: rgba(139,92,246,0.6);
+        }
+
+        @media (pointer: coarse) {
+            #touch-controls { display: block; }
+        }
+    </style>
+
+    <div id="touch-controls">
+        <div class="tc-row">
+            <div class="tc-dpad">
+                <button class="tc-btn up" data-key="w">▲</button>
+                <button class="tc-btn left" data-key="a">◀</button>
+                <button class="tc-btn right" data-key="d">▶</button>
+                <button class="tc-btn down" data-key="s">▼</button>
+            </div>
+            <div class="tc-actions">
+                <button class="tc-skill" data-key="q">技能</button>
+                <button class="tc-fire" id="btn-pause" style="font-size:13px;">暂停</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    (function() {
+        function sendKey(el, type) {
+            var key = el.getAttribute('data-key');
+            var ev = new KeyboardEvent(type, {
+                key: key, code: 'Key' + key.toUpperCase(),
+                keyCode: key.toUpperCase().charCodeAt(0),
+                which: key.toUpperCase().charCodeAt(0),
+                bubbles: true, cancelable: true
+            });
+            document.dispatchEvent(ev);
+        }
+
+        document.querySelectorAll('#touch-controls .tc-btn, #touch-controls .tc-skill').forEach(function(btn) {
+            btn.addEventListener('pointerdown', function(e) {
+                e.preventDefault();
+                sendKey(this, 'keydown');
+            });
+            btn.addEventListener('pointerup', function(e) {
+                e.preventDefault();
+                sendKey(this, 'keyup');
+            });
+            btn.addEventListener('pointerleave', function(e) {
+                sendKey(this, 'keyup');
+            });
+            btn.addEventListener('pointercancel', function(e) {
+                sendKey(this, 'keyup');
+            });
+        });
+
+        // 暂停按钮
+        var pauseBtn = document.getElementById('btn-pause');
+        pauseBtn.addEventListener('pointerdown', function(e) {
+            e.preventDefault();
+            var ev = new KeyboardEvent('keydown', {
+                key: ' ', code: 'Space', keyCode: 32, which: 32,
+                bubbles: true, cancelable: true
+            });
+            document.dispatchEvent(ev);
+        });
+    })();
+    </script>
+</body>
+</html>

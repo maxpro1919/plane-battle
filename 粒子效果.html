@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>粒子星云 · 交互特效</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #000;
+            overflow: hidden;
+            font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+            touch-action: none;
+            -webkit-touch-callout: none;
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        canvas { display: block; }
+
+        #ui-layer {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            z-index: 10;
+            pointer-events: none;
+        }
+        #ui-layer h1 {
+            font-size: clamp(1rem, 4vw, 1.5rem);
+            font-weight: 700;
+            letter-spacing: 3px;
+            color: #fff;
+            text-shadow: 0 0 20px rgba(255, 120, 0, 0.8);
+            margin-bottom: 6px;
+        }
+        #ui-layer .hint {
+            font-size: 12px;
+            color: rgba(255,255,255,0.65);
+            background: rgba(0,0,0,0.45);
+            padding: 8px 14px;
+            border-radius: 8px;
+            border-left: 3px solid #ff8800;
+            line-height: 1.6;
+            backdrop-filter: blur(6px);
+            -webkit-backdrop-filter: blur(6px);
+        }
+        #ui-layer .hint span {
+            color: #ffaa00;
+            font-weight: 600;
+        }
+
+        #fps {
+            position: fixed;
+            bottom: 16px;
+            right: 16px;
+            z-index: 10;
+            pointer-events: none;
+            font-size: 11px;
+            color: rgba(255,255,255,0.4);
+            font-family: monospace;
+        }
+
+        @media (max-width: 480px) {
+            #ui-layer { top: 12px; left: 12px; }
+            #ui-layer .hint { font-size: 10px; padding: 6px 10px; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <h1>粒子星云核心</h1>
+        <div class="hint">
+            <span>拖拽</span> 旋转视角 &nbsp;|&nbsp;
+            <span>滚轮 / 双指</span> 缩放<br>
+            <span>点击 / 点按</span> 粒子爆发
+        </div>
+    </div>
+    <div id="fps"></div>
+
+    <canvas id="c"></canvas>
+
+    <script>
+    (function() {
+        const canvas = document.getElementById('c');
+        const ctx = canvas.getContext('2d');
+        const fpsEl = document.getElementById('fps');
+
+        let W, H, cx, cy;
+        let time = 0;
+        let frameCount = 0;
+        let lastFpsUpdate = 0;
+
+        // 相机状态
+        const cam = {
+            phi: 0,
+            theta: Math.PI / 2,
+            radius: 300,
+            targetRadius: 300,
+            minR: 120,
+            maxR: 800
+        };
+
+        // 鼠标/触摸
+        const pointer = {
+            down: false,
+            x: 0, y: 0,
+            prevX: 0, prevY: 0,
+            pinchStart: 0,
+            pinchStartRadius: 0
+        };
+
+        // 爆发粒子
+        let burstParticles = [];
+
+        // 主星体粒子
+        const PLANET_COUNT = 2500;
+        const RING1_COUNT = 2000;
+        const RING2_COUNT = 1500;
+        const STAR_COUNT = 800;
+
+        let planetParticles = [];
+        let ring1Particles = [];
+        let ring2Particles = [];
+        let stars = [];
+
+        function rand(min, max) { return min + Math.random() * (max - min); }
+
+        function initPlanet() {
+            planetParticles = [];
+            for (let i = 0; i < PLANET_COUNT; i++) {
+                const u = Math.random();
+                const v = Math.random();
+                const phi = Math.acos(2 * v - 1);
+                const theta = 2 * Math.PI * u;
+                const r = Math.random() > 0.75 ? 50 * Math.random() : 50;
+                planetParticles.push({
+                    ox: r * Math.sin(phi) * Math.cos(theta),
+                    oy: r * Math.sin(phi) * Math.sin(theta),
+                    oz: r * Math.cos(phi),
+                    size: rand(0.6, 2.2),
+                    hue: rand(20, 45),
+                    lightness: rand(50, 75),
+                    phase: rand(0, Math.PI * 2)
+                });
+            }
+        }
+
+        function initRings() {
+            ring1Particles = [];
+            for (let i = 0; i < RING1_COUNT; i++) {
+                const angle = rand(0, Math.PI * 2);
+                const r = rand(65, 105);
+                ring1Particles.push({
+                    r, angle,
+                    y: rand(-1.5, 1.5),
+                    size: rand(0.4, 1.5),
+                    baseSpeed: rand(0.0003, 0.0008),
+                    hue: rand(200, 240),
+                    lightness: rand(60, 85)
+                });
+            }
+            ring2Particles = [];
+            for (let i = 0; i < RING2_COUNT; i++) {
+                const angle = rand(0, Math.PI * 2);
+                const r = rand(75, 130);
+                ring2Particles.push({
+                    r, angle,
+                    y: rand(-2, 2),
+                    size: rand(0.3, 1.2),
+                    baseSpeed: rand(0.0004, 0.001),
+                    hue: rand(260, 300),
+                    lightness: rand(55, 80)
+                });
+            }
+        }
+
+        function initStars() {
+            stars = [];
+            for (let i = 0; i < STAR_COUNT; i++) {
+                const theta = rand(0, Math.PI * 2);
+                const phi = rand(0, Math.PI);
+                const dist = rand(400, 1200);
+                stars.push({
+                    x: dist * Math.sin(phi) * Math.cos(theta),
+                    y: dist * Math.sin(phi) * Math.sin(theta),
+                    z: dist * Math.cos(phi),
+                    size: rand(0.3, 1.8),
+                    twinkle: rand(0, Math.PI * 2),
+                    twinkleSpeed: rand(0.005, 0.025)
+                });
+            }
+        }
+
+        function project(x, y, z) {
+            const cosP = Math.cos(cam.phi), sinP = Math.sin(cam.phi);
+            const cosT = Math.cos(cam.theta), sinT = Math.sin(cam.theta);
+            const rx = x;
+            const ry = y * cosT - z * sinT;
+            const rz = y * sinT + z * cosT;
+            const rxx = rx * cosP - rz * sinP;
+            const rzz = rx * sinP + rz * cosP;
+            const scale = 600 / (cam.radius + rzz + 400);
+            return {
+                sx: cx + rxx * scale,
+                sy: cy - ry * scale,
+                scale,
+                z: rzz
+            };
+        }
+
+        function resize() {
+            W = window.innerWidth;
+            H = window.innerHeight;
+            canvas.width = W * (Math.min(window.devicePixelRatio || 1, 2));
+            canvas.height = H * (Math.min(window.devicePixelRatio || 1, 2));
+            canvas.style.width = W + 'px';
+            canvas.style.height = H + 'px';
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.scale(Math.min(window.devicePixelRatio || 1, 2), Math.min(window.devicePixelRatio || 1, 2));
+            cx = W / 2;
+            cy = H / 2;
+        }
+
+        function burst(x, y) {
+            const count = 40 + Math.floor(Math.random() * 30);
+            for (let i = 0; i < count; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = 2 + Math.random() * 8;
+                burstParticles.push({
+                    x, y,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed,
+                    life: 1,
+                    decay: 0.008 + Math.random() * 0.02,
+                    size: 1.5 + Math.random() * 4,
+                    hue: 20 + Math.random() * 40
+                });
+            }
+        }
+
+        function drawStar(sx, sy, scale, z, star) {
+            if (z < -cam.radius) return;
+            const alpha = Math.min(1, Math.max(0, scale * 2));
+            const twinkle = 0.5 + 0.5 * Math.sin(star.twinkle + time * star.twinkleSpeed * 60);
+            ctx.beginPath();
+            ctx.arc(sx, sy, star.size * Math.max(0.3, scale), 0, Math.PI * 2);
+            ctx.fillStyle = `hsla(220, 60%, 80%, ${alpha * twinkle * 0.7})`;
+            ctx.fill();
+        }
+
+        function drawGlow(sx, sy, r, color, alpha) {
+            const grad = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+            grad.addColorStop(0, color.replace(')', `, ${alpha})`).replace('hsl', 'hsla'));
+            grad.addColorStop(0.4, color.replace(')', `, ${alpha * 0.4})`).replace('hsl', 'hsla'));
+            grad.addColorStop(1, 'transparent');
+            ctx.beginPath();
+            ctx.arc(sx, sy, r, 0, Math.PI * 2);
+            ctx.fillStyle = grad;
+            ctx.fill();
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, W, H);
+
+            // 深空背景渐变
+            const bgGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(W, H) * 0.7);
+            bgGrad.addColorStop(0, '#0a0a18');
+            bgGrad.addColorStop(1, '#000005');
+            ctx.fillStyle = bgGrad;
+            ctx.fillRect(0, 0, W, H);
+
+            // 中心光晕
+            const projCenter = project(0, 0, 0);
+            drawGlow(projCenter.sx, projCenter.sy, 120 + Math.sin(time * 0.3) * 15,
+                'hsl(30, 100%, 50%)', 0.25);
+
+            // 排序所有粒子（画家算法，远到近）
+            let allDrawables = [];
+
+            // 星星
+            for (const s of stars) {
+                const p = project(s.x, s.y, s.z);
+                if (p.scale > 0.01) allDrawables.push({ type: 'star', ...p, data: s });
+            }
+
+            // 环粒子
+            for (const rp of ring1Particles) {
+                const x = rp.r * Math.cos(rp.angle);
+                const z = rp.r * Math.sin(rp.angle);
+                const p = project(x, rp.y, z);
+                if (p.scale > 0.01) allDrawables.push({ type: 'ring', ...p, data: rp });
+            }
+            for (const rp of ring2Particles) {
+                const x = rp.r * Math.cos(rp.angle);
+                const z = rp.r * Math.sin(rp.angle);
+                const p = project(x, rp.y, z);
+                if (p.scale > 0.01) allDrawables.push({ type: 'ring2', ...p, data: rp });
+            }
+
+            // 星球粒子
+            for (const pp of planetParticles) {
+                const noiseX = Math.sin(pp.ox * 0.06 + time) * Math.cos(pp.oy * 0.06 + time * 0.7) * 3;
+                const noiseY = Math.cos(pp.ox * 0.06 + time * 0.5) * Math.sin(pp.oz * 0.06 + time) * 3;
+                const noiseZ = Math.sin(pp.oz * 0.06 + time * 0.6) * Math.cos(pp.ox * 0.05 + time) * 3;
+                const p = project(pp.ox + noiseX, pp.oy + noiseY, pp.oz + noiseZ);
+                if (p.scale > 0.01) allDrawables.push({ type: 'planet', ...p, data: pp });
+            }
+
+            allDrawables.sort((a, b) => a.z - b.z);
+
+            for (const d of allDrawables) {
+                if (d.type === 'star') {
+                    drawStar(d.sx, d.sy, d.scale, d.z, d.data);
+                } else if (d.type === 'planet') {
+                    const pp = d.data;
+                    const pulse = 0.8 + 0.2 * Math.sin(time * 2 + pp.phase);
+                    const alpha = Math.min(1, d.scale * 2.5);
+                    ctx.beginPath();
+                    ctx.arc(d.sx, d.sy, pp.size * Math.max(0.3, d.scale) * pulse, 0, Math.PI * 2);
+                    ctx.fillStyle = `hsla(${pp.hue}, 100%, ${pp.lightness}%, ${alpha})`;
+                    ctx.shadowColor = `hsl(${pp.hue}, 100%, 60%)`;
+                    ctx.shadowBlur = 6 * d.scale;
+                    ctx.fill();
+                    ctx.shadowBlur = 0;
+                } else if (d.type === 'ring') {
+                    const rp = d.data;
+                    const alpha = Math.min(0.8, d.scale * 1.8);
+                    ctx.beginPath();
+                    ctx.arc(d.sx, d.sy, rp.size * Math.max(0.2, d.scale), 0, Math.PI * 2);
+                    ctx.fillStyle = `hsla(${rp.hue}, 80%, ${rp.lightness}%, ${alpha})`;
+                    ctx.fill();
+                } else if (d.type === 'ring2') {
+                    const rp = d.data;
+                    const alpha = Math.min(0.7, d.scale * 1.5);
+                    ctx.beginPath();
+                    ctx.arc(d.sx, d.sy, rp.size * Math.max(0.2, d.scale), 0, Math.PI * 2);
+                    ctx.fillStyle = `hsla(${rp.hue}, 80%, ${rp.lightness}%, ${alpha})`;
+                    ctx.fill();
+                }
+            }
+
+            // 爆发粒子（屏幕空间）
+            for (let i = burstParticles.length - 1; i >= 0; i--) {
+                const bp = burstParticles[i];
+                bp.x += bp.vx;
+                bp.y += bp.vy;
+                bp.vx *= 0.96;
+                bp.vy *= 0.96;
+                bp.life -= bp.decay;
+                if (bp.life <= 0.01) {
+                    burstParticles.splice(i, 1);
+                    continue;
+                }
+                ctx.beginPath();
+                ctx.arc(bp.x, bp.y, bp.size * bp.life, 0, Math.PI * 2);
+                ctx.fillStyle = `hsla(${bp.hue}, 100%, 65%, ${bp.life})`;
+                ctx.shadowColor = `hsl(${bp.hue}, 100%, 60%)`;
+                ctx.shadowBlur = 8 * bp.life;
+                ctx.fill();
+            }
+            ctx.shadowBlur = 0;
+        }
+
+        function update() {
+            time += 0.016;
+
+            // 环旋转
+            for (const rp of ring1Particles) rp.angle += rp.baseSpeed;
+            for (const rp of ring2Particles) rp.angle -= rp.baseSpeed;
+
+            // 星星闪烁
+            for (const s of stars) s.twinkle += s.twinkleSpeed;
+
+            // 自动微旋
+            if (!pointer.down) {
+                cam.phi += 0.0015;
+            }
+
+            // 相机缩放平滑
+            cam.radius += (cam.targetRadius - cam.radius) * 0.08;
+        }
+
+        function animate(ts) {
+            update();
+            draw();
+
+            // FPS
+            frameCount++;
+            if (ts - lastFpsUpdate > 1000) {
+                const fps = Math.round(frameCount / ((ts - lastFpsUpdate) / 1000));
+                fpsEl.textContent = fps + ' fps';
+                frameCount = 0;
+                lastFpsUpdate = ts;
+            }
+
+            requestAnimationFrame(animate);
+        }
+
+        // ---- 事件处理 ----
+        function getPos(e) {
+            if (e.touches) return { x: e.touches[0].clientX, y: e.touches[0].clientY };
+            return { x: e.clientX, y: e.clientY };
+        }
+
+        canvas.addEventListener('pointerdown', function(e) {
+            pointer.down = true;
+            const pos = getPos(e);
+            pointer.x = pointer.prevX = pos.x;
+            pointer.y = pointer.prevY = pos.y;
+            burst(pos.x, pos.y);
+        });
+
+        canvas.addEventListener('pointermove', function(e) {
+            if (!pointer.down) return;
+            const pos = getPos(e);
+            pointer.x = pos.x;
+            pointer.y = pos.y;
+            const dx = pointer.x - pointer.prevX;
+            const dy = pointer.y - pointer.prevY;
+            cam.phi += dx * 0.005;
+            cam.theta += dy * 0.003;
+            cam.theta = Math.max(0.2, Math.min(Math.PI - 0.2, cam.theta));
+            pointer.prevX = pointer.x;
+            pointer.prevY = pointer.y;
+        });
+
+        canvas.addEventListener('pointerup', function() {
+            pointer.down = false;
+        });
+
+        canvas.addEventListener('pointerleave', function() {
+            pointer.down = false;
+        });
+
+        canvas.addEventListener('wheel', function(e) {
+            e.preventDefault();
+            cam.targetRadius += e.deltaY * 0.5;
+            cam.targetRadius = Math.max(cam.minR, Math.min(cam.maxR, cam.targetRadius));
+        }, { passive: false });
+
+        // 双指缩放
+        canvas.addEventListener('touchstart', function(e) {
+            if (e.touches.length === 2) {
+                pointer.down = false;
+                const dx = e.touches[0].clientX - e.touches[1].clientX;
+                const dy = e.touches[0].clientY - e.touches[1].clientY;
+                pointer.pinchStart = Math.sqrt(dx * dx + dy * dy);
+                pointer.pinchStartRadius = cam.targetRadius;
+            }
+        });
+
+        canvas.addEventListener('touchmove', function(e) {
+            if (e.touches.length === 2) {
+                e.preventDefault();
+                const dx = e.touches[0].clientX - e.touches[1].clientX;
+                const dy = e.touches[0].clientY - e.touches[1].clientY;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                const scale = pointer.pinchStart / dist;
+                cam.targetRadius = Math.max(cam.minR, Math.min(cam.maxR,
+                    pointer.pinchStartRadius * scale));
+            }
+        }, { passive: false });
+
+        // ---- 启动 ----
+        resize();
+        initPlanet();
+        initRings();
+        initStars();
+        window.addEventListener('resize', resize);
+        requestAnimationFrame(animate);
+
+    })();
+    </script>
+</body>
+</html>
