@@ -2,6 +2,8 @@
 
 非技术背景，独立从零完成。
 
+![screenshot](screenshot.png)
+
 ## 飞机大战 · 星际守护者
 
 完整的 Canvas 射击游戏。
