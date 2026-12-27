@@ -388,3 +388,54 @@ button:active {
 .shake {
     animation: shake 0.3s ease-in-out;
 }
+/* === 视口适配与画布内 HUD（2026-12-27 改造） === */
+.menu {
+    max-height: 96vh;
+    overflow-y: auto;
+}
+
+.controls-help {
+    margin-top: 14px;
+    font-size: 14px;
+    line-height: 1.9;
+    color: #cbd5e1;
+}
+
+/* DOM 信息栏已由画布内 HUD 取代，保留元素供 JS 兼容写入 */
+.game-info {
+    display: none;
+}
+
+#game-play {
+    width: auto;
+    max-width: 100vw;
+}
+
+#gameCanvas {
+    display: block;
+    /* 高度不超过视口（预留底部按钮），宽度自适应保持 4:3 */
+    height: min(600px, calc(100vh - 84px));
+    width: auto;
+    max-width: 96vw;
+    aspect-ratio: 4 / 3;
+    margin: 0 auto;
+    touch-action: none;
+    cursor: crosshair;
+}
+
+.game-controls {
+    margin-top: 8px;
+}
+
+.game-controls button {
+    padding: 8px 22px;
+    font-size: 15px;
+}
+
+@media (max-width: 850px) {
+    #gameCanvas {
+        width: 96vw;
+        height: auto;
+        max-height: calc(100vh - 84px);
+    }
+}
