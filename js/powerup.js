@@ -5,103 +5,84 @@ class Powerup {
         this.type = type;
         this.x = x;
         this.y = y;
-        this.width = options.width || 30;
-        this.height = options.height || 30;
-        this.speed = options.speed || 2;
-        this.duration = options.duration || 5000; // 效果持续时间（毫秒）
+        this.width = options.width || 32;
+        this.height = options.height || 32;
+        this.speed = options.speed || 2.2;
+        this.duration = options.duration || 5000;
         this.value = options.value || 1;
         this.active = true;
         this.color = this.getTypeColor();
+        this.age = 0;
     }
 
-    // 获取道具颜色
     getTypeColor() {
         switch (this.type) {
-            case 'speed':
-                return '#38bdf8';
-            case 'damage':
-                return '#ef4444';
-            case 'fireRate':
-                return '#f59e0b';
-            case 'shield':
-                return '#a855f7';
-            case 'life':
-                return '#22c55e';
-            case 'score':
-                return '#8b5cf6';
-            default:
-                return '#ffffff';
+            case 'speed': return '#38bdf8';
+            case 'damage': return '#ef4444';
+            case 'fireRate': return '#f59e0b';
+            case 'shield': return '#a855f7';
+            case 'life': return '#22c55e';
+            case 'score': return '#8b5cf6';
+            default: return '#ffffff';
         }
     }
 
-    // 更新道具状态
+    getIcon() {
+        switch (this.type) {
+            case 'speed': return '速';
+            case 'damage': return '火';
+            case 'fireRate': return '射';
+            case 'shield': return '盾';
+            case 'life': return '命';
+            case 'score': return '分';
+            default: return '?';
+        }
+    }
+
     update() {
         if (!this.active) return;
-        
+        this.age++;
         this.y += this.speed;
-        
-        // 检查是否超出屏幕
         if (this.y > 600 + this.height) {
             this.active = false;
         }
     }
 
-    // 绘制道具
     draw(ctx) {
         if (!this.active) return;
-        
-        // 绘制道具主体
+        const cx = this.x + this.width / 2;
+        const cy = this.y + this.height / 2;
+        const pulse = 1 + Math.sin(this.age * 0.15) * 0.12;
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(pulse, pulse);
+        ctx.shadowColor = this.color;
+        ctx.shadowBlur = 18;
         ctx.fillStyle = this.color;
-        ctx.fillRect(this.x, this.y, this.width, this.height);
-        
-        // 绘制道具图标
+        ctx.beginPath();
+        ctx.arc(0, 0, this.width / 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.stroke();
         ctx.fillStyle = '#ffffff';
-        ctx.font = '16px Arial';
+        ctx.font = 'bold 16px Arial';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        
-        let icon = '';
-        switch (this.type) {
-            case 'speed':
-                icon = 'S';
-                break;
-            case 'damage':
-                icon = 'D';
-                break;
-            case 'fireRate':
-                icon = 'F';
-                break;
-            case 'shield':
-                icon = 'Sh';
-                break;
-            case 'life':
-                icon = 'L';
-                break;
-            case 'score':
-                icon = 'Sc';
-                break;
-        }
-        
-        ctx.fillText(icon, this.x + this.width / 2, this.y + this.height / 2);
-        
-        // 添加道具发光效果
-        ctx.shadowColor = this.color;
-        ctx.shadowBlur = 15;
-        ctx.fillRect(this.x, this.y, this.width, this.height);
-        ctx.shadowBlur = 0;
+        ctx.fillText(this.getIcon(), 0, 1);
+        ctx.restore();
     }
 
-    // 检查是否激活
     isActive() {
         return this.active;
     }
 
-    // 销毁道具
     destroy() {
         this.active = false;
     }
 
-    // 获取道具矩形
     getRect() {
         return {
             x: this.x,
@@ -119,50 +100,41 @@ class PowerupManager {
         this.maxPowerups = 20;
     }
 
-    // 初始化道具管理器
     init() {
         this.powerups = [];
     }
 
-    // 添加道具
     addPowerup(type, x, y, options = {}) {
         if (this.powerups.length >= this.maxPowerups) return;
-        
-        const powerup = new Powerup(type, x, y, options);
-        this.powerups.push(powerup);
+        this.powerups.push(new Powerup(type, x, y, options));
     }
 
-    // 更新所有道具
     update() {
         for (let i = this.powerups.length - 1; i >= 0; i--) {
             const powerup = this.powerups[i];
             powerup.update();
-            
             if (!powerup.isActive()) {
                 this.powerups.splice(i, 1);
             }
         }
     }
 
-    // 绘制所有道具
     draw(ctx) {
         this.powerups.forEach(powerup => powerup.draw(ctx));
     }
 
-    // 获取所有道具
     getPowerups() {
         return this.powerups;
     }
 
-    // 清除所有道具
     clear() {
         this.powerups = [];
     }
 
-    // 随机生成道具
+    // 随机生成道具：火力类权重更高
     spawnRandomPowerup(x, y) {
-        const powerupTypes = ['speed', 'damage', 'fireRate', 'shield', 'life', 'score'];
-        const randomType = powerupTypes[Math.floor(Math.random() * powerupTypes.length)];
+        const pool = ['fireRate', 'fireRate', 'damage', 'damage', 'shield', 'life', 'speed'];
+        const randomType = pool[Math.floor(Math.random() * pool.length)];
         this.addPowerup(randomType, x, y);
     }
 }

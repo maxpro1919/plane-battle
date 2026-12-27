@@ -17,6 +17,14 @@ class Game {
         this.explosions = [];
         this.particles = [];
         this.score = 0;
+        this.combo = 0;
+        this.comboTimer = 0;
+        this.floatingTexts = [];
+        this.damageFlash = 0;
+        this.waveBanner = null;
+        this.lastWaveSeen = 0;
+        this.bossSpawned = false;
+        this.initStars();
         this.highScore = 0;
         this.gameTime = 0;
         this.selectedCharacter = 'default';
@@ -27,45 +35,26 @@ class Game {
             music: true,
             difficulty: 'normal'
         };
-        // 关卡配置
+        // 关卡配置：waves=每波敌机数，spawnInterval=刷怪间隔(ms)
+        // 胜利条件：打完所有波次（BOSS关还需击败BOSS）且击毁率>=60%
         this.levels = [
-            {
-                level: 1,
-                name: '入门训练',
-                enemyCount: 10,
-                boss: false,
-                difficulty: 1
-            },
-            {
-                level: 2,
-                name: '外星入侵',
-                enemyCount: 15,
-                boss: false,
-                difficulty: 1.2
-            },
-            {
-                level: 3,
-                name: 'BOSS挑战',
-                enemyCount: 20,
-                boss: true,
-                difficulty: 1.5
-            },
-            {
-                level: 4,
-                name: '星际战争',
-                enemyCount: 25,
-                boss: false,
-                difficulty: 1.8
-            },
-            {
-                level: 5,
-                name: '最终决战',
-                enemyCount: 30,
-                boss: true,
-                difficulty: 2
-            }
+            { level: 1, name: '入门训练', waves: [14, 16, 18], spawnInterval: 1500, boss: false, difficulty: 1 },
+            { level: 2, name: '外星入侵', waves: [14, 16, 18, 20], spawnInterval: 1350, boss: false, difficulty: 1.15 },
+            { level: 3, name: 'BOSS挑战', waves: [14, 16, 18], spawnInterval: 1300, boss: true, difficulty: 1.3 },
+            { level: 4, name: '星际战争', waves: [16, 18, 20, 22], spawnInterval: 1200, boss: false, difficulty: 1.45 },
+            { level: 5, name: '最终决战', waves: [16, 18, 20, 22], spawnInterval: 1150, boss: true, difficulty: 1.6 }
         ];
-        
+        this.winKillRatio = 0.6;
+        this.bossPhase = 'none'; // none | pending（波次后刷BOSS）| active | defeated
+        // 打击感状态
+        this.combo = 0;
+        this.comboTimer = 0;
+        this.floatingTexts = [];
+        this.damageFlash = 0;
+        this.waveBanner = null;
+        this.lastWaveSeen = 0;
+        this.stars = [];
+
         // 动态难度系统
         this.difficultyLevel = 1;
         this.scoreThresholds = [
@@ -157,6 +146,40 @@ class Game {
 
     // 绑定事件
     bindEvents() {
+        // 首次用户手势解锁音频（浏览器自动播放策略）
+        const unlockAudio = () => { if (window.AudioManager) window.AudioManager.unlock(); };
+        document.addEventListener('pointerdown', unlockAudio);
+        document.addEventListener('keydown', unlockAudio);
+
+        // 鼠标/触摸拖动控制玩家1（坐标换算到画布内部坐标）
+        const canvasPos = (e) => {
+            const rect = this.canvas.getBoundingClientRect();
+            const src = e.touches ? e.touches[0] : e;
+            return {
+                x: (src.clientX - rect.left) * (this.canvas.width / rect.width),
+                y: (src.clientY - rect.top) * (this.canvas.height / rect.height)
+            };
+        };
+        this.canvas.addEventListener('mousemove', (e) => {
+            if (this.gameState === 'playing') {
+                const pos = canvasPos(e);
+                this.player.setMouseTarget(pos.x, pos.y);
+            }
+        });
+        this.canvas.addEventListener('touchmove', (e) => {
+            if (this.gameState === 'playing') {
+                e.preventDefault();
+                const pos = canvasPos(e);
+                this.player.setMouseTarget(pos.x, pos.y);
+            }
+        }, { passive: false });
+        this.canvas.addEventListener('touchstart', (e) => {
+            if (this.gameState === 'playing') {
+                const pos = canvasPos(e);
+                this.player.setMouseTarget(pos.x, pos.y);
+            }
+        }, { passive: true });
+
         // 键盘事件
         document.addEventListener('keydown', (e) => this.handleKeyDown(e));
         document.addEventListener('keyup', (e) => this.handleKeyUp(e));
@@ -294,6 +317,12 @@ class Game {
                 }
             }
             
+            // 单人模式方向键也可控制玩家1
+            if (!this.isTwoPlayer && ['ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight'].includes(e.key)) {
+                e.preventDefault();
+                this.player.onKeyDown(e.key);
+            }
+
             // 玩家2控制（方向键）
             if (this.isTwoPlayer && ['ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'p', 'P', 'o', 'O'].includes(e.key)) {
                 this.player2.onKeyDown(e.key);
@@ -311,6 +340,7 @@ class Game {
             
             // 空格键暂停
             if (e.code === 'Space') {
+                e.preventDefault();
                 this.pauseGame();
             }
         }
@@ -321,6 +351,9 @@ class Game {
         if (this.gameState === 'playing') {
             // 玩家1控制（WASD键）
             if (['w', 'a', 's', 'd', 'W', 'A', 'S', 'D'].includes(e.key)) {
+                this.player.onKeyUp(e.key);
+            }
+            if (!this.isTwoPlayer && ['ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight'].includes(e.key)) {
                 this.player.onKeyUp(e.key);
             }
             
@@ -370,8 +403,9 @@ class Game {
         // 显示游戏界面
         this.showMenu('game-play');
         
-        // 播放游戏开始音效
+        // 播放游戏开始音效（点击手势内解锁音频）
         if (window.AudioManager) {
+            window.AudioManager.unlock();
             try {
                 window.AudioManager.playSound('gameStart');
                 window.AudioManager.playMusic();
@@ -394,19 +428,19 @@ class Game {
         
         switch (this.selectedCharacter) {
             case 'speed':
-                this.player.speed = 7;
+                this.player.speed = 410;
                 this.player.bulletDamage = 1;
-                this.player.fireRate = 250;
+                this.player.fireRate = 105;
                 break;
             case 'power':
-                this.player.speed = 4;
+                this.player.speed = 290;
                 this.player.bulletDamage = 2;
-                this.player.fireRate = 150;
+                this.player.fireRate = 160;
                 break;
             default: // default
-                this.player.speed = 5;
+                this.player.speed = 340;
                 this.player.bulletDamage = 1;
-                this.player.fireRate = 200;
+                this.player.fireRate = 130;
                 break;
         }
     }
@@ -415,13 +449,21 @@ class Game {
     setupLevel() {
         const level = this.levels[this.selectedLevel - 1];
         if (level) {
-            // 根据关卡设置敌人数量和难度
-            this.enemyManager.enemiesPerWave = level.enemyCount;
-            // 设置是否生成BOSS
-            if (level.boss) {
-                // 在下一波生成BOSS
-                this.bossManager.spawnBoss();
-            }
+            this.enemyManager.configure(level.waves, level.spawnInterval, level.difficulty);
+            this.bossPhase = level.boss ? 'pending' : 'none';
+        }
+    }
+
+    // 初始化滚动星空
+    initStars() {
+        this.stars = [];
+        for (let i = 0; i < 90; i++) {
+            this.stars.push({
+                x: Math.random() * 800,
+                y: Math.random() * 600,
+                size: Math.random() * 2 + 0.5,
+                speed: Math.random() * 1.6 + 0.4
+            });
         }
     }
 
@@ -441,7 +483,7 @@ class Game {
         if (!this.isRunning) return;
         
         const currentTime = performance.now();
-        const deltaTime = currentTime - this.lastTime;
+        const deltaTime = Math.min(currentTime - this.lastTime, 50);
         this.lastTime = currentTime;
         
         if (!this.isPaused) {
@@ -510,9 +552,12 @@ class Game {
             });
         }
         
-        // 检查是否生成BOSS
-        if (this.enemyManager.spawnBoss() && !this.bossManager.isBossActive()) {
+        // 波次全部打完后生成BOSS
+        if (this.bossPhase === 'pending' && this.enemyManager.isAllResolved()) {
+            this.bossPhase = 'active';
             this.bossManager.spawnBoss();
+            this.waveBanner = { text: '⚠ BOSS 来袭 ⚠', timer: 0, duration: 2200 };
+            if (window.AudioManager) window.AudioManager.playSound('bossSpawn');
         }
         
         // 更新BOSS
@@ -528,7 +573,9 @@ class Game {
             
             if (bossResult.defeated) {
                 // BOSS被击败
+                this.bossPhase = 'defeated';
                 this.score += 1000;
+                this.addFloatingText(400, 240, 'BOSS 击破 +1000', '#ffd54f', 30);
                 if (this.isTwoPlayer) {
                     this.player2Score += 1000;
                 }
@@ -541,65 +588,115 @@ class Game {
                     window.AudioManager.playSound('explosion');
                 }
                 
-                // 检查关卡是否完成
                 this.checkLevelComplete();
             }
         }
-        
-        // 更新道具
+
+        // 更新道具（含向玩家磁吸）
         this.powerupManager.update();
-        
+        this.powerupManager.getPowerups().forEach(p => {
+            const dx = (this.player.x + this.player.width / 2) - (p.x + p.width / 2);
+            const dy = (this.player.y + this.player.height / 2) - (p.y + p.height / 2);
+            const dist = Math.hypot(dx, dy);
+            if (dist < 130 && dist > 1) {
+                p.x += dx / dist * 3.2;
+                p.y += dy / dist * 3.2;
+            }
+        });
+
+        // 连击衰减
+        if (this.combo > 0) {
+            this.comboTimer -= deltaTime;
+            if (this.comboTimer <= 0) this.combo = 0;
+        }
+        // 得分飘字
+        for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+            const ft = this.floatingTexts[i];
+            ft.y -= deltaTime * 0.045;
+            ft.timer += deltaTime;
+            if (ft.timer >= ft.duration) this.floatingTexts.splice(i, 1);
+        }
+        // 受击闪红衰减
+        if (this.damageFlash > 0) this.damageFlash = Math.max(0, this.damageFlash - deltaTime / 350);
+        // 波次横幅
+        const curWave = this.enemyManager.getWave();
+        if (curWave !== this.lastWaveSeen && this.gameState === 'playing') {
+            this.lastWaveSeen = curWave;
+            this.waveBanner = { text: `第 ${curWave} 波`, timer: 0, duration: 1600 };
+        }
+        if (this.waveBanner) {
+            this.waveBanner.timer += deltaTime;
+            if (this.waveBanner.timer >= this.waveBanner.duration) this.waveBanner = null;
+        }
+
         // 更新爆炸效果
         this.updateExplosions();
-        
+
         // 更新粒子效果
         this.updateParticles();
-        
+
         // 检测碰撞
         this.detectCollisions();
-        
+
         // 检查游戏结束
         this.checkGameOver();
-        
+
         // 检查关卡是否完成
         this.checkLevelComplete();
-        
+
         // 检查动态难度
         this.checkDynamicDifficulty();
-        
+
         // 更新屏幕高亮效果
         this.updateScreenFlash(deltaTime);
-        
+
         // 检查成就
         this.checkAchievements();
-        
+
         // 更新成就通知
         this.updateAchievementNotifications(deltaTime);
-        
+
         // 更新UI
         this.updateUI();
     }
 
-    // 检查关卡是否完成
+    // 检查关卡是否完成：打完所有波次（BOSS关含击败BOSS）且击毁率达标才胜利
     checkLevelComplete() {
+        if (this.gameState !== 'playing') return;
         const level = this.levels[this.selectedLevel - 1];
-        if (level) {
-            // 检查是否所有敌人都被击败
-            if (this.enemyManager.getEnemies().length === 0 && !this.bossManager.isBossActive()) {
-                // 检查是否是BOSS关卡
-                if (level.boss) {
-                    // BOSS关卡需要击败BOSS
-                    if (!this.bossManager.isBossActive()) {
-                        this.levelComplete();
-                    }
-                } else {
-                    // 普通关卡只需要击败所有敌人
-                    if (this.enemyManager.isWaveComplete()) {
-                        this.levelComplete();
-                    }
-                }
-            }
+        if (!level) return;
+        if (!this.enemyManager.isAllResolved()) return;
+        if (level.boss && this.bossPhase !== 'defeated') return;
+
+        if (this.enemyManager.getKillRatio() >= this.winKillRatio) {
+            this.levelComplete();
+        } else {
+            this.levelFailed();
         }
+    }
+
+    // 击毁率不足：任务失败
+    levelFailed() {
+        const ratio = Math.round(this.enemyManager.getKillRatio() * 100);
+        this.gameOver();
+        const title = document.getElementById('game-over-title');
+        if (title) title.textContent = `任务失败：击毁率 ${ratio}%（需 ${Math.round(this.winKillRatio * 100)}%）`;
+    }
+
+    // 得分飘字
+    addFloatingText(x, y, text, color, size) {
+        this.floatingTexts.push({
+            x: x, y: y, text: text,
+            color: color || '#ffd54f', size: size || 18,
+            timer: 0, duration: 900
+        });
+    }
+
+    // 玩家实际受击时的反馈：闪红+震屏+断连击
+    onPlayerDamaged() {
+        this.damageFlash = 0.45;
+        this.combo = 0;
+        Utils.shakeScreen(this.canvas, 6, 300);
     }
 
     // 关卡完成
@@ -618,6 +715,8 @@ class Game {
         
         // 更新胜利界面UI
         document.getElementById('victory-score').textContent = this.score;
+        const killEl = document.getElementById('victory-killrate');
+        if (killEl) killEl.textContent = Math.round(this.enemyManager.getKillRatio() * 100) + '%';
         const minutes = Math.floor(this.gameTime / 60000);
         const seconds = Math.floor((this.gameTime % 60000) / 1000);
         document.getElementById('victory-time').textContent = `${minutes}:${seconds.toString().padStart(2, '0')}`;
@@ -649,71 +748,157 @@ class Game {
             
             // 绘制背景
             this.drawBackground();
-            
+
             // 绘制敌人
             if (this.enemyManager) {
                 this.enemyManager.draw(this.ctx);
             }
-            
+
             // 绘制BOSS
             if (this.bossManager) {
                 this.bossManager.draw(this.ctx);
             }
-            
+
             // 绘制子弹
             if (this.bulletManager) {
                 this.bulletManager.draw(this.ctx);
             }
-            
+
             // 绘制道具
             if (this.powerupManager) {
                 this.powerupManager.draw(this.ctx);
             }
-            
+
             // 绘制玩家
             if (this.player) {
                 this.player.draw(this.ctx);
             }
-            
+
             // 绘制第二个玩家
             if (this.isTwoPlayer && this.player2) {
                 this.player2.draw(this.ctx);
             }
-            
+
             // 绘制爆炸效果
             this.drawExplosions();
-            
+
             // 绘制粒子效果
             this.drawParticles();
-            
+
             // 绘制屏幕高亮效果
             this.drawScreenFlash();
-            
+
             // 绘制成就通知
             this.drawAchievementNotifications();
+
+            // 画布内 HUD（始终可见）
+            this.drawHUD();
+
+            // 得分飘字
+            this.floatingTexts.forEach(ft => {
+                this.ctx.save();
+                this.ctx.globalAlpha = 1 - ft.timer / ft.duration;
+                this.ctx.font = `bold ${ft.size}px Arial`;
+                this.ctx.fillStyle = ft.color;
+                this.ctx.textAlign = 'center';
+                this.ctx.shadowColor = ft.color;
+                this.ctx.shadowBlur = 8;
+                this.ctx.fillText(ft.text, ft.x, ft.y);
+                this.ctx.restore();
+            });
+
+            // 波次横幅
+            if (this.waveBanner) {
+                const a = Math.sin(Math.PI * this.waveBanner.timer / this.waveBanner.duration);
+                this.ctx.save();
+                this.ctx.globalAlpha = Math.max(0, a);
+                this.ctx.font = 'bold 44px Arial';
+                this.ctx.fillStyle = '#ffffff';
+                this.ctx.textAlign = 'center';
+                this.ctx.shadowColor = '#38bdf8';
+                this.ctx.shadowBlur = 24;
+                this.ctx.fillText(this.waveBanner.text, 400, 280);
+                this.ctx.restore();
+            }
+
+            // 受击闪红
+            if (this.damageFlash > 0) {
+                this.ctx.save();
+                this.ctx.globalAlpha = this.damageFlash;
+                this.ctx.fillStyle = '#ef4444';
+                this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+                this.ctx.restore();
+            }
         } catch (error) {
             console.error('绘制错误:', error);
         }
     }
 
-    // 绘制背景
+    // 绘制背景（滚动星空）
     drawBackground() {
-        try {
-            // 绘制星空背景
-            this.ctx.fillStyle = '#0f172a';
-            this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-            
-            // 绘制星星
-            this.ctx.fillStyle = '#ffffff';
-            for (let i = 0; i < 50; i++) {
-                const x = Math.random() * this.canvas.width;
-                const y = Math.random() * this.canvas.height;
-                const size = Math.random() * 2;
-                this.ctx.fillRect(x, y, size, size);
-            }
-        } catch (error) {
-            console.error('绘制背景错误:', error);
+        this.ctx.fillStyle = '#0f172a';
+        this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+        if (!this.stars.length) this.initStars();
+        this.ctx.fillStyle = '#ffffff';
+        this.stars.forEach(star => {
+            star.y += star.speed;
+            if (star.y > 600) { star.y = -2; star.x = Math.random() * 800; }
+            this.ctx.globalAlpha = 0.35 + star.speed / 3;
+            this.ctx.fillRect(star.x, star.y, star.size, star.size);
+        });
+        this.ctx.globalAlpha = 1;
+    }
+
+    // 画布内 HUD：分数/生命/波次/击毁率/火力/技能/连击
+    drawHUD() {
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.fillStyle = 'rgba(10, 10, 30, 0.55)';
+        ctx.fillRect(0, 0, 800, 42);
+        ctx.font = 'bold 17px Arial';
+        ctx.textBaseline = 'middle';
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#ffd54f';
+        ctx.fillText(`分数 ${this.score}`, 14, 22);
+
+        ctx.fillStyle = '#f87171';
+        ctx.fillText('生命 ' + '♥'.repeat(Math.max(0, this.player.lives)), 170, 22);
+
+        ctx.fillStyle = '#7dd3fc';
+        const waveText = this.bossPhase === 'active' ? 'BOSS战' :
+            `波次 ${this.enemyManager.getWave()}/${this.enemyManager.getTotalWaves()}`;
+        ctx.fillText(waveText, 330, 22);
+
+        ctx.fillStyle = '#a7f3d0';
+        ctx.fillText(`击毁 ${Math.round(this.enemyManager.getKillRatio() * 100)}%`, 460, 22);
+
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillText(`火力 Lv.${this.player.weaponLevel}`, 570, 22);
+
+        ctx.textAlign = 'right';
+        const cd = this.player.skillCooldown;
+        ctx.fillStyle = cd > 0 ? '#94a3b8' : '#c084fc';
+        ctx.fillText(cd > 0 ? `技能 ${Math.ceil(cd / 1000)}s` : '技能就绪(Q)', 786, 22);
+
+        // 连击
+        if (this.combo >= 2) {
+            ctx.textAlign = 'center';
+            ctx.font = `bold ${22 + Math.min(14, this.combo)}px Arial`;
+            ctx.fillStyle = '#fb923c';
+            ctx.shadowColor = '#fb923c';
+            ctx.shadowBlur = 14;
+            ctx.fillText(`${this.combo} 连击!`, 400, 72);
         }
+
+        // 双人模式玩家2状态
+        if (this.isTwoPlayer) {
+            ctx.textAlign = 'left';
+            ctx.font = 'bold 15px Arial';
+            ctx.fillStyle = '#f9a8d4';
+            ctx.fillText(`玩家2 生命 ${'♥'.repeat(Math.max(0, this.player2.lives))}`, 14, 62);
+        }
+        ctx.restore();
     }
 
     // 检测碰撞
@@ -747,6 +932,7 @@ class Game {
         const enemies = this.enemyManager.getEnemies();
         for (let i = enemies.length - 1; i >= 0; i--) {
             const enemy = enemies[i];
+            if (!enemy.isActive()) continue;
             const enemyRect = enemy.getRect();
             
             // 玩家1与敌人碰撞
@@ -766,8 +952,8 @@ class Game {
     
     // 处理玩家与敌人碰撞
     handlePlayerEnemyCollision(player, enemy, isPlayer2 = false) {
-        // 玩家受到伤害
-        player.takeDamage(enemy.damage);
+        // 玩家受到伤害（护盾/无敌时不扣血也不闪红）
+        if (player.takeDamage(enemy.damage) && !isPlayer2) this.onPlayerDamaged();
         if (isPlayer2) {
             this.player2Lives = player.lives;
         }
@@ -795,8 +981,7 @@ class Game {
             
             // 玩家1与BOSS碰撞
             if (Utils.checkCollision(playerRect, bossRect)) {
-                this.player.takeDamage(boss.damage);
-                Utils.shakeScreen(this.canvas);
+                if (this.player.takeDamage(boss.damage)) this.onPlayerDamaged();
             }
             
             // 玩家2与BOSS碰撞
@@ -816,6 +1001,7 @@ class Game {
         const powerups = this.powerupManager.getPowerups();
         for (let i = powerups.length - 1; i >= 0; i--) {
             const powerup = powerups[i];
+            if (!powerup.isActive()) continue;
             const powerupRect = powerup.getRect();
             
             // 玩家1与道具碰撞
@@ -861,6 +1047,7 @@ class Game {
                 // 玩家子弹与敌人碰撞
                 for (let j = enemies.length - 1; j >= 0; j--) {
                     const enemy = enemies[j];
+                    if (!enemy.isActive()) continue;
                     const enemyRect = enemy.getRect();
                     
                     if (Utils.checkCollision({ x: bullet.x, y: bullet.y, width: bullet.width, height: bullet.height }, enemyRect)) {
@@ -894,8 +1081,13 @@ class Game {
         bullet.destroy();
         
         if (defeated) {
-            // 敌人被击败
-            this.score += enemy.points;
+            // 敌人被击败：连击与得分飘字
+            this.combo++;
+            this.comboTimer = 3000;
+            const bonus = Math.floor(this.combo / 10) * 5;
+            this.score += enemy.points + bonus;
+            this.addFloatingText(enemy.x + enemy.width / 2, enemy.y,
+                `+${enemy.points + bonus}`, bonus > 0 ? '#fb923c' : '#ffd54f', bonus > 0 ? 22 : 17);
             
             // 解锁第一滴血成就
             if (!this.achievements.first_blood.unlocked) {
@@ -910,10 +1102,10 @@ class Game {
                 window.AudioManager.playSound('explosion');
             }
             
-            // 生成道具
+            // 生成道具：携带必掉，否则 18% 概率掉落
             if (enemy.hasPowerup) {
                 this.powerupManager.addPowerup(enemy.powerupType, enemy.x, enemy.y);
-            } else if (Math.random() < 0.1) {
+            } else if (Math.random() < 0.18) {
                 this.powerupManager.spawnRandomPowerup(enemy.x, enemy.y);
             }
         }
@@ -928,9 +1120,8 @@ class Game {
         bullet.destroy();
         
         if (defeated) {
-            // BOSS被击败
-            this.score += boss.points;
-            
+            // BOSS被击败（分数在 update 的 defeated 路径统一结算）
+
             // 创建爆炸效果
             this.createExplosion(boss.x + boss.width / 2, boss.y + boss.height / 2, 100);
             
@@ -962,7 +1153,7 @@ class Game {
     // 处理敌人子弹与玩家碰撞
     handleEnemyBulletPlayerCollision(bullet, player, isPlayer2 = false) {
         // 玩家受到伤害
-        player.takeDamage(bullet.damage);
+        if (player.takeDamage(bullet.damage) && !isPlayer2) this.onPlayerDamaged();
         if (isPlayer2) {
             this.player2Lives = player.lives;
         }
@@ -1010,8 +1201,8 @@ class Game {
     updateExplosions() {
         for (let i = this.explosions.length - 1; i >= 0; i--) {
             const explosion = this.explosions[i];
-            explosion.size += explosion.speed;
-            explosion.alpha -= 0.05;
+            explosion.size = Math.min(explosion.maxSize, explosion.size + explosion.speed);
+            explosion.alpha -= 0.035;
             
             if (explosion.alpha <= 0) {
                 this.explosions.splice(i, 1);
@@ -1023,11 +1214,27 @@ class Game {
     drawExplosions() {
         this.explosions.forEach(explosion => {
             this.ctx.save();
-            this.ctx.globalAlpha = explosion.alpha;
-            this.ctx.fillStyle = '#ff6b6b';
+            // 外层火光
+            this.ctx.globalAlpha = explosion.alpha * 0.55;
+            this.ctx.fillStyle = '#f97316';
+            this.ctx.shadowColor = '#f97316';
+            this.ctx.shadowBlur = 30;
             this.ctx.beginPath();
             this.ctx.arc(explosion.x, explosion.y, explosion.size, 0, Math.PI * 2);
             this.ctx.fill();
+            // 内层亮核
+            this.ctx.globalAlpha = explosion.alpha;
+            this.ctx.fillStyle = '#fde68a';
+            this.ctx.beginPath();
+            this.ctx.arc(explosion.x, explosion.y, explosion.size * 0.5, 0, Math.PI * 2);
+            this.ctx.fill();
+            // 冲击波环
+            this.ctx.globalAlpha = explosion.alpha * 0.8;
+            this.ctx.strokeStyle = '#ffffff';
+            this.ctx.lineWidth = 2;
+            this.ctx.beginPath();
+            this.ctx.arc(explosion.x, explosion.y, explosion.size * 1.25, 0, Math.PI * 2);
+            this.ctx.stroke();
             this.ctx.restore();
         });
     }
@@ -1043,13 +1250,14 @@ class Game {
             alpha: 1
         });
         
-        // 创建粒子效果
-        const particles = Utils.createParticles(x, y, 50, {
-            size: 3,
-            color: '#ff6b6b',
-            speed: 5
+        // 多色爆炸粒子
+        ['#f97316', '#fde68a', '#ef4444'].forEach(color => {
+            this.particles = this.particles.concat(Utils.createParticles(x, y, 22, {
+                size: 3.5,
+                color: color,
+                speed: 5.5
+            }));
         });
-        this.particles = this.particles.concat(particles);
     }
     
     // 创建道具获取特效
@@ -1174,6 +1382,8 @@ class Game {
         this.updateHighScore();
         
         // 显示游戏结束界面
+        const title = document.getElementById('game-over-title');
+        if (title) title.textContent = '游戏结束';
         this.showMenu('game-over');
         
         // 更新游戏结束UI
@@ -1404,8 +1614,7 @@ class Game {
             }
         }
         
-        // 检查是否触发BOSS战
-        this.checkBossSpawn();
+        // BOSS 由关卡波次流程触发，不再按积分触发
     }
     
     // 检查BOSS生成条件
@@ -1568,7 +1777,7 @@ class Game {
     updateUI() {
         document.getElementById('score').textContent = this.score;
         document.getElementById('lives').textContent = this.player.lives;
-        document.getElementById('wave').textContent = this.enemyManager.getWave();
+        document.getElementById('wave').textContent = this.enemyManager.getWave() + '/' + this.enemyManager.getTotalWaves();
         
         // 更新技能冷却
         const skillCooldown = this.player.skillCooldown;

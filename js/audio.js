@@ -1,128 +1,131 @@
 // 音频管理系统
+// 注意：浏览器自动播放策略要求 AudioContext 必须在用户手势后创建/恢复，
+// 页面加载时创建的 context 会处于 suspended 且永远无声。
+// 因此这里改为懒初始化：首次点击/按键（unlock）时才创建并 resume。
 
 class AudioManager {
     constructor() {
         this.audioContext = null;
         this.sounds = {};
-        this.music = null;
         this.soundEnabled = true;
         this.musicEnabled = true;
         this.soundVolume = 0.5;
         this.musicVolume = 0.3;
+        this.musicPlaying = false;
+        this.musicTimer = null;
+        this.currentNote = 0;
     }
 
-    // 初始化音频系统
+    // 兼容旧调用：不再在页面加载时创建 context
     init() {
+        // 等待用户手势 unlock()
+    }
+
+    // 在用户手势（点击开始、按键）时调用：创建并恢复音频上下文
+    unlock() {
         try {
-            this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
-            this.loadSounds();
+            if (!this.audioContext) {
+                const AC = window.AudioContext || window.webkitAudioContext;
+                if (!AC) return;
+                this.audioContext = new AC();
+                this.loadSounds();
+            }
+            if (this.audioContext.state === 'suspended') {
+                this.audioContext.resume();
+            }
         } catch (e) {
             console.error('音频系统初始化失败:', e);
         }
     }
 
-    // 加载音效
     loadSounds() {
-        // 创建音效
         this.sounds = {
-            shoot: this.createSound(440, 0.1),
-            explosion: this.createSound(220, 0.3),
-            hit: this.createSound(880, 0.1),
-            powerup: this.createSound(660, 0.2),
-            skill: this.createSound(330, 0.4),
-            gameOver: this.createSound(110, 0.5),
-            gameStart: this.createSound(550, 0.3)
+            shoot: this.createSound(720, 0.07, 'square', 0.04, 380),
+            explosion: this.createSound(220, 0.35, 'sawtooth', 0.12, 40),
+            hit: this.createSound(180, 0.2, 'sawtooth', 0.12, 90),
+            powerup: this.createSound(660, 0.18, 'sine', 0.1, 990),
+            skill: this.createSound(330, 0.4, 'triangle', 0.12, 880),
+            gameOver: this.createSound(220, 0.6, 'triangle', 0.12, 55),
+            gameStart: this.createSound(440, 0.3, 'triangle', 0.1, 880),
+            bossSpawn: this.createSound(110, 0.8, 'sawtooth', 0.14, 55),
+            achievement: this.createSound(880, 0.3, 'sine', 0.1, 1320)
         };
     }
 
-    // 创建简单的音效
-    createSound(frequency, duration) {
+    // 合成音效：频率可滑动，增益按音效单独控制
+    createSound(frequency, duration, type, gain, freqEnd) {
         return () => {
             if (!this.audioContext || !this.soundEnabled) return;
-            
+            if (this.audioContext.state === 'suspended') this.audioContext.resume();
+
+            const t = this.audioContext.currentTime;
             const oscillator = this.audioContext.createOscillator();
             const gainNode = this.audioContext.createGain();
-            
+
             oscillator.connect(gainNode);
             gainNode.connect(this.audioContext.destination);
-            
-            oscillator.frequency.value = frequency;
-            oscillator.type = 'square';
-            
-            gainNode.gain.setValueAtTime(this.soundVolume * 0.1, this.audioContext.currentTime);
-            gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + duration);
-            
-            oscillator.start(this.audioContext.currentTime);
-            oscillator.stop(this.audioContext.currentTime + duration);
+
+            oscillator.type = type || 'square';
+            oscillator.frequency.setValueAtTime(frequency, t);
+            if (freqEnd) {
+                oscillator.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t + duration);
+            }
+
+            const vol = this.soundVolume * (gain || 0.1);
+            gainNode.gain.setValueAtTime(vol, t);
+            gainNode.gain.exponentialRampToValueAtTime(0.001, t + duration);
+
+            oscillator.start(t);
+            oscillator.stop(t + duration);
         };
     }
 
-    // 播放音效
     playSound(name) {
         if (this.sounds[name]) {
             this.sounds[name]();
         }
     }
 
-    // 播放背景音乐
+    // 背景音乐：单循环，可真正停止
     playMusic() {
         if (!this.musicEnabled) return;
-        
-        // 这里可以加载实际的背景音乐文件
-        // 暂时使用简单的合成音
-        if (!this.music) {
-            this.music = this.createMusic();
-        }
-        
-        this.music();
+        this.unlock();
+        if (!this.audioContext || this.musicPlaying) return;
+        this.musicPlaying = true;
+        this.currentNote = 0;
+        this.playNextNote();
     }
 
-    // 创建简单的背景音乐
-    createMusic() {
-        return () => {
-            if (!this.audioContext || !this.musicEnabled) return;
-            
-            const notes = [220, 247, 262, 294, 330, 349, 392, 440];
-            let currentNote = 0;
-            
-            const playNote = () => {
-                if (!this.musicEnabled) return;
-                
-                const oscillator = this.audioContext.createOscillator();
-                const gainNode = this.audioContext.createGain();
-                
-                oscillator.connect(gainNode);
-                gainNode.connect(this.audioContext.destination);
-                
-                oscillator.frequency.value = notes[currentNote];
-                oscillator.type = 'sine';
-                
-                gainNode.gain.setValueAtTime(this.musicVolume * 0.05, this.audioContext.currentTime);
-                gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 1);
-                
-                oscillator.start(this.audioContext.currentTime);
-                oscillator.stop(this.audioContext.currentTime + 1);
-                
-                currentNote = (currentNote + 1) % notes.length;
-                setTimeout(playNote, 1000);
-            };
-            
-            playNote();
-        };
+    playNextNote() {
+        if (!this.musicPlaying || !this.musicEnabled || !this.audioContext) return;
+        const notes = [220, 262, 330, 392, 330, 262, 294, 349];
+        const t = this.audioContext.currentTime;
+        const oscillator = this.audioContext.createOscillator();
+        const gainNode = this.audioContext.createGain();
+        oscillator.connect(gainNode);
+        gainNode.connect(this.audioContext.destination);
+        oscillator.type = 'sine';
+        oscillator.frequency.value = notes[this.currentNote % notes.length];
+        gainNode.gain.setValueAtTime(this.musicVolume * 0.06, t);
+        gainNode.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+        oscillator.start(t);
+        oscillator.stop(t + 0.9);
+        this.currentNote++;
+        this.musicTimer = setTimeout(() => this.playNextNote(), 950);
     }
 
-    // 停止背景音乐
     stopMusic() {
-        // 实际项目中需要停止背景音乐
-        this.music = null;
+        this.musicPlaying = false;
+        if (this.musicTimer) {
+            clearTimeout(this.musicTimer);
+            this.musicTimer = null;
+        }
     }
 
-    // 设置音效开关
     setSoundEnabled(enabled) {
         this.soundEnabled = enabled;
     }
 
-    // 设置音乐开关
     setMusicEnabled(enabled) {
         this.musicEnabled = enabled;
         if (!enabled) {
@@ -130,28 +133,22 @@ class AudioManager {
         }
     }
 
-    // 设置音效音量
     setSoundVolume(volume) {
         this.soundVolume = volume;
     }
 
-    // 设置音乐音量
     setMusicVolume(volume) {
         this.musicVolume = volume;
     }
 
-    // 暂停音频
     suspend() {
-        if (this.audioContext) {
+        if (this.audioContext && this.audioContext.state === 'running') {
             this.audioContext.suspend();
         }
     }
 
-    // 恢复音频
     resume() {
-        if (this.audioContext && this.audioContext.state === 'suspended') {
-            this.audioContext.resume();
-        }
+        this.unlock();
     }
 }
 

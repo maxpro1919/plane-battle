@@ -5,19 +5,29 @@ class Enemy {
         this.type = type;
         this.x = x;
         this.y = y;
-        this.width = options.width || 40;
-        this.height = options.height || 40;
+        this.width = options.width || 42;
+        this.height = options.height || 42;
         this.speed = options.speed || 2;
         this.health = options.health || 1;
+        this.maxHealth = this.health;
         this.damage = options.damage || 1;
         this.points = options.points || 10;
-        this.fireRate = options.fireRate || 2000;
-        this.lastFire = 0;
+        this.fireRate = options.fireRate || 3200;
+        this.canShoot = options.canShoot !== false;
+        // 首次射击随机错开，避免齐射
+        this.lastFire = -Math.random() * this.fireRate;
         this.movementPattern = options.movementPattern || 'straight';
         this.hasPowerup = options.hasPowerup || false;
         this.powerupType = options.powerupType || null;
         this.active = true;
+        this.escaped = false;   // 逃出屏幕底部（不算击毁）
+        this.counted = false;   // 是否已计入击毁/逃逸统计
         this.color = options.color || '#ff6b6b';
+        this.hitFlash = 0;      // 受击闪白计时（帧）
+        this.age = 0;           // 存活帧数，蛇形走位用
+        this.baseX = x;         // 蛇形走位的中心线
+        this.sineAmp = options.sineAmp || 70;
+        this.sineFreq = options.sineFreq || 0.045;
         // 嘲讽相关
         this.tauntTimer = 0;
         this.tauntInterval = Math.random() * 5000 + 5000; // 5-10秒
@@ -36,36 +46,40 @@ class Enemy {
 
     // 更新敌人状态
     update(deltaTime, playerX) {
-        if (!this.active) return;
-        
+        if (!this.active) return null;
+        this.age++;
+        if (this.hitFlash > 0) this.hitFlash--;
+
         // 处理移动
         this.handleMovement(playerX);
-        
-        // 处理射击
-        this.lastFire += deltaTime;
-        if (this.lastFire >= this.fireRate) {
-            this.lastFire = 0;
-            return this.shoot();
+
+        // 检查是否逃出屏幕底部：标记 escaped，不计入击毁
+        if (this.y > 600 + this.height) {
+            this.active = false;
+            this.escaped = true;
+            return null;
         }
-        
+
         // 处理嘲讽
         this.tauntTimer += deltaTime;
         if (this.tauntTimer >= this.tauntInterval) {
             this.tauntTimer = 0;
-            this.tauntInterval = Math.random() * 5000 + 5000; // 重置嘲讽间隔
-            // 随机选择一个嘲讽
+            this.tauntInterval = Math.random() * 5000 + 5000;
             this.currentTaunt = this.taunts[Math.floor(Math.random() * this.taunts.length)];
-            // 3秒后清除嘲讽
             setTimeout(() => {
                 this.currentTaunt = null;
             }, 3000);
         }
-        
-        // 检查是否超出屏幕
-        if (this.y > 600 + this.height) {
-            this.active = false;
+
+        // 处理射击（进入画面后才开火）
+        if (this.canShoot && this.y > 0) {
+            this.lastFire += deltaTime;
+            if (this.lastFire >= this.fireRate) {
+                this.lastFire = 0;
+                return this.shoot();
+            }
         }
-        
+
         return null;
     }
 
@@ -76,47 +90,51 @@ class Enemy {
                 this.y += this.speed;
                 break;
             case 'zigzag':
+                // 蛇形：沿中心线正弦摆动
                 this.y += this.speed;
-                this.x += Math.sin(this.y * 0.01) * 2;
+                this.x = this.baseX + Math.sin(this.age * this.sineFreq) * this.sineAmp;
                 break;
             case 'tracking':
                 this.y += this.speed;
-                // 简单追踪玩家
                 if (playerX > this.x + this.width / 2) {
-                    this.x += this.speed * 0.5;
+                    this.x += this.speed * 0.45;
                 } else if (playerX < this.x + this.width / 2) {
-                    this.x -= this.speed * 0.5;
+                    this.x -= this.speed * 0.45;
                 }
                 break;
             case 'dive':
-                if (this.y < 200) {
+                // 俯冲：先慢速入场，到达高度后加速冲向玩家
+                if (this.y < 160) {
                     this.y += this.speed;
+                    this.baseX = this.x;
                 } else {
-                    this.y += this.speed * 2;
-                    // 向玩家方向俯冲
+                    this.y += this.speed * 2.4;
                     if (playerX > this.x + this.width / 2) {
-                        this.x += this.speed;
+                        this.x += this.speed * 0.9;
                     } else if (playerX < this.x + this.width / 2) {
-                        this.x -= this.speed;
+                        this.x -= this.speed * 0.9;
                     }
                 }
                 break;
         }
+        // 限制在画面横向范围内
+        this.x = Math.max(0, Math.min(800 - this.width, this.x));
     }
 
     // 射击
     shoot() {
         return {
-            x: this.x + this.width / 2 - 2.5,
+            x: this.x + this.width / 2 - 3.5,
             y: this.y + this.height,
             damage: this.damage,
-            speed: this.speed * 1.5
+            speed: 4.2
         };
     }
 
     // 受到伤害
     takeDamage(damage) {
         this.health -= damage;
+        this.hitFlash = 4;
         if (this.health <= 0) {
             this.active = false;
             return true; // 返回是否被击败
@@ -124,30 +142,23 @@ class Enemy {
         return false;
     }
 
-    // 绘制敌人
+    // 绘制敌人（倒三角战机造型）
     draw(ctx) {
         if (!this.active) return;
-        
+
         // 绘制嘲讽气泡
         if (this.currentTaunt) {
             ctx.save();
-            
-            // 绘制气泡背景
             ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
             ctx.strokeStyle = '#38bdf8';
             ctx.lineWidth = 2;
-            
-            // 计算气泡尺寸
+            ctx.font = '14px Arial';
             const textWidth = ctx.measureText(this.currentTaunt).width + 20;
             const textHeight = 30;
-            
-            // 绘制气泡
             ctx.beginPath();
             ctx.roundRect(this.x + this.width / 2 - textWidth / 2, this.y - textHeight - 10, textWidth, textHeight, 10);
             ctx.fill();
             ctx.stroke();
-            
-            // 绘制气泡尾巴
             ctx.beginPath();
             ctx.moveTo(this.x + this.width / 2, this.y - 10);
             ctx.lineTo(this.x + this.width / 2 - 10, this.y - 5);
@@ -155,44 +166,52 @@ class Enemy {
             ctx.closePath();
             ctx.fill();
             ctx.stroke();
-            
-            // 绘制嘲讽文字
             ctx.fillStyle = '#0a0a1e';
-            ctx.font = '14px Arial';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillText(this.currentTaunt, this.x + this.width / 2, this.y - textHeight / 2 - 10);
-            
             ctx.restore();
         }
-        
-        // 绘制敌人主体
-        ctx.fillStyle = this.color;
-        ctx.fillRect(this.x, this.y, this.width, this.height);
-        
-        // 绘制敌人细节
+
+        const cx = this.x + this.width / 2;
+        ctx.save();
+        ctx.shadowColor = this.color;
+        ctx.shadowBlur = 12;
+        ctx.fillStyle = this.hitFlash > 0 ? '#ffffff' : this.color;
+        ctx.beginPath();
+        // 机头朝下
+        ctx.moveTo(cx, this.y + this.height);
+        ctx.lineTo(this.x, this.y + 6);
+        ctx.lineTo(cx - this.width * 0.18, this.y + this.height * 0.35);
+        ctx.lineTo(cx + this.width * 0.18, this.y + this.height * 0.35);
+        ctx.lineTo(this.x + this.width, this.y + 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // 座舱
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(this.x + 5, this.y + 5, this.width - 10, 5);
-        ctx.fillRect(this.x + 5, this.y + this.height - 10, this.width - 10, 5);
-        
-        // 绘制生命值
-        if (this.health > 1) {
+        ctx.beginPath();
+        ctx.arc(cx, this.y + this.height * 0.45, 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 绘制生命值（按最大生命比例）
+        if (this.maxHealth > 1) {
+            ctx.fillStyle = 'rgba(255,255,255,0.25)';
+            ctx.fillRect(this.x, this.y - 8, this.width, 4);
             ctx.fillStyle = '#38bdf8';
-            ctx.fillRect(this.x, this.y - 5, (this.width * this.health) / 3, 3);
+            ctx.fillRect(this.x, this.y - 8, this.width * Math.max(0, this.health) / this.maxHealth, 4);
         }
     }
 
-    // 检查是否激活
     isActive() {
         return this.active;
     }
 
-    // 销毁敌人
     destroy() {
         this.active = false;
     }
 
-    // 获取敌人矩形
     getRect() {
         return {
             x: this.x,
@@ -203,34 +222,50 @@ class Enemy {
     }
 }
 
-// 敌人管理器
+// 敌人管理器：按关卡配置的波次表刷怪，统计击毁/逃逸
 class EnemyManager {
     constructor() {
         this.enemies = [];
-        this.maxEnemies = 50;
-        this.wave = 1;
-        this.enemiesSpawned = 0;
-        this.enemiesPerWave = 10;
-        this.spawnInterval = 1000;
+        this.maxEnemies = 60;
+        this.wave = 1;              // 当前波次（1 起）
+        this.waves = [10];          // 每波敌机数量
+        this.spawnedInWave = 0;
+        this.enemiesSpawned = 0;    // 全关已刷出总数（兼容旧字段）
+        this.enemiesPerWave = 10;   // 兼容旧字段
+        this.spawnInterval = 1300;
         this.lastSpawn = 0;
+        this.waveDelay = 0;         // 波次间隔计时
+        this.difficulty = 1;
+        this.totalToSpawn = 10;
+        this.killed = 0;
+        this.escaped = 0;
+        this.formationCooldown = 0;
     }
 
-    // 初始化敌人管理器
     init() {
         this.enemies = [];
         this.wave = 1;
+        this.spawnedInWave = 0;
         this.enemiesSpawned = 0;
-        this.enemiesPerWave = 10;
-        this.spawnInterval = 1000;
         this.lastSpawn = 0;
+        this.waveDelay = 600; // 开局短暂延迟再刷怪
+        this.killed = 0;
+        this.escaped = 0;
+        this.formationCooldown = 0;
     }
 
-    // 更新敌人管理器
+    // 按关卡配置：waves=每波数量数组，spawnInterval=刷怪间隔(ms)，difficulty=强度倍率
+    configure(waves, spawnInterval, difficulty) {
+        this.waves = waves.slice();
+        this.spawnInterval = spawnInterval;
+        this.difficulty = difficulty || 1;
+        this.totalToSpawn = this.waves.reduce((a, b) => a + b, 0);
+        this.enemiesPerWave = this.waves[0];
+    }
+
     update(deltaTime, playerX) {
-        // 处理敌人生成
         this.handleSpawning(deltaTime);
-        
-        // 更新所有敌人
+
         const bullets = [];
         for (let i = this.enemies.length - 1; i >= 0; i--) {
             const enemy = this.enemies[i];
@@ -238,146 +273,188 @@ class EnemyManager {
             if (bullet) {
                 bullets.push(bullet);
             }
-            
             if (!enemy.isActive()) {
+                this.countResolved(enemy);
                 this.enemies.splice(i, 1);
             }
         }
-        
         return bullets;
     }
 
-    // 处理敌人生成
+    // 统计一架敌机的结局：逃逸不算击毁
+    countResolved(enemy) {
+        if (enemy.counted) return;
+        enemy.counted = true;
+        if (enemy.escaped) {
+            this.escaped++;
+        } else {
+            this.killed++;
+        }
+    }
+
     handleSpawning(deltaTime) {
-        if (this.enemiesSpawned < this.enemiesPerWave) {
+        if (this.waveDelay > 0) {
+            this.waveDelay -= deltaTime;
+            return;
+        }
+        if (this.formationCooldown > 0) this.formationCooldown -= deltaTime;
+
+        const waveTarget = this.waves[this.wave - 1] || 0;
+        if (this.spawnedInWave < waveTarget) {
             this.lastSpawn += deltaTime;
             if (this.lastSpawn >= this.spawnInterval) {
                 this.lastSpawn = 0;
-                this.spawnEnemy();
-                this.enemiesSpawned++;
+                // 偶尔编队入场：一排蛇形敌机
+                const remaining = waveTarget - this.spawnedInWave;
+                if (this.wave >= 2 && remaining >= 4 && this.formationCooldown <= 0 && Math.random() < 0.35) {
+                    this.spawnFormation(4);
+                    this.spawnedInWave += 4;
+                    this.enemiesSpawned += 4;
+                    this.formationCooldown = 9000;
+                } else {
+                    this.spawnEnemy();
+                    this.spawnedInWave++;
+                    this.enemiesSpawned++;
+                }
             }
-        } else if (this.enemies.length === 0) {
-            // 波次完成
+        } else if (this.enemies.length === 0 && this.wave < this.waves.length) {
+            // 本波全部解决（击毁或逃逸）→ 进入下一波
             this.wave++;
-            this.enemiesSpawned = 0;
-            this.enemiesPerWave = Math.floor(this.enemiesPerWave * 1.5);
-            this.spawnInterval = Math.max(500, this.spawnInterval - 50);
+            this.spawnedInWave = 0;
+            this.enemiesPerWave = this.waves[this.wave - 1];
+            this.waveDelay = 1800; // 波次间喘息
+            this.lastSpawn = 0;
         }
     }
 
-    // 生成敌人
+    // 编队入场：一排横向排开的蛇形敌机
+    spawnFormation(count) {
+        const spacing = 110;
+        const startX = 400 - (count - 1) * spacing / 2 - 21;
+        for (let i = 0; i < count; i++) {
+            const enemy = new Enemy('weaver', startX + i * spacing, -60 - (i % 2) * 30, {
+                health: 1,
+                speed: 1.9,
+                movementPattern: 'zigzag',
+                sineAmp: 40,
+                color: '#c084fc',
+                points: 15,
+                canShoot: false
+            });
+            this.enemies.push(enemy);
+        }
+    }
+
+    // 生成敌人：类型随波次解锁
     spawnEnemy() {
         if (this.enemies.length >= this.maxEnemies) return;
-        
-        const x = Math.random() * (800 - 60);
+
+        const x = 30 + Math.random() * (800 - 100);
         const y = -60;
-        
-        // 根据波次决定敌人类型
-        let enemyType, options;
+        const d = this.difficulty;
         const random = Math.random();
-        
-        if (this.wave < 3) {
-            // 早期波次：简单敌人
-            enemyType = 'normal';
-            options = {
-                health: 1,
-                speed: 2,
-                movementPattern: 'straight'
-            };
-        } else if (this.wave < 6) {
-            // 中期波次：混合敌人
+        let enemyType, options;
+
+        if (this.wave === 1) {
+            // 第1波：直线为主，少量蛇形，不开火或慢开火
             if (random < 0.7) {
                 enemyType = 'normal';
-                options = {
-                    health: 1,
-                    speed: 2.5,
-                    movementPattern: Math.random() < 0.5 ? 'straight' : 'zigzag'
-                };
+                options = { health: 1, speed: 1.8 * d, movementPattern: 'straight', color: '#ff6b6b', fireRate: 4200 };
             } else {
-                enemyType = 'elite';
-                options = {
-                    health: 3,
-                    speed: 2,
-                    width: 50,
-                    height: 50,
-                    points: 30,
-                    movementPattern: 'tracking',
-                    color: '#f59e0b'
-                };
+                enemyType = 'weaver';
+                options = { health: 1, speed: 1.7 * d, movementPattern: 'zigzag', color: '#c084fc', points: 15, canShoot: false };
+            }
+        } else if (this.wave === 2) {
+            // 第2波：加入俯冲
+            if (random < 0.45) {
+                enemyType = 'normal';
+                options = { health: 1, speed: 2 * d, movementPattern: 'straight', color: '#ff6b6b', fireRate: 3600 };
+            } else if (random < 0.75) {
+                enemyType = 'weaver';
+                options = { health: 2, speed: 1.8 * d, movementPattern: 'zigzag', color: '#c084fc', points: 15, fireRate: 4000 };
+            } else {
+                enemyType = 'diver';
+                options = { health: 1, speed: 2.1 * d, movementPattern: 'dive', color: '#fb923c', points: 20, canShoot: false };
             }
         } else {
-            // 后期波次：更多精英敌人
-            if (random < 0.5) {
+            // 第3波起：加入追踪精英
+            if (random < 0.35) {
                 enemyType = 'normal';
-                options = {
-                    health: 2,
-                    speed: 3,
-                    movementPattern: Math.random() < 0.3 ? 'straight' : Math.random() < 0.5 ? 'zigzag' : 'dive'
-                };
+                options = { health: 2, speed: 2.2 * d, movementPattern: 'straight', color: '#ff6b6b', fireRate: 3200 };
+            } else if (random < 0.6) {
+                enemyType = 'weaver';
+                options = { health: 2, speed: 2 * d, movementPattern: 'zigzag', color: '#c084fc', points: 15, fireRate: 3600 };
+            } else if (random < 0.85) {
+                enemyType = 'diver';
+                options = { health: 2, speed: 2.3 * d, movementPattern: 'dive', color: '#fb923c', points: 20, canShoot: false };
             } else {
                 enemyType = 'elite';
                 options = {
-                    health: 4,
-                    speed: 2.5,
-                    width: 50,
-                    height: 50,
-                    points: 40,
-                    movementPattern: 'tracking',
-                    color: '#f59e0b'
+                    health: Math.round(6 * d), speed: 1.6 * d, width: 56, height: 56,
+                    points: 50, movementPattern: 'tracking', color: '#f59e0b', fireRate: 2400
                 };
             }
         }
-        
-        // 随机生成道具
-        if (Math.random() < 0.1) {
+
+        // 随机携带道具（击毁时掉落）
+        if (Math.random() < 0.12) {
             options.hasPowerup = true;
-            const powerupTypes = ['speed', 'damage', 'fireRate', 'shield', 'life'];
+            const powerupTypes = ['fireRate', 'damage', 'shield', 'life', 'speed'];
             options.powerupType = powerupTypes[Math.floor(Math.random() * powerupTypes.length)];
         }
-        
-        const enemy = new Enemy(enemyType, x, y, options);
-        this.enemies.push(enemy);
+
+        this.enemies.push(new Enemy(enemyType, x, y, options));
     }
 
-    // 绘制所有敌人
     draw(ctx) {
         this.enemies.forEach(enemy => enemy.draw(ctx));
     }
 
-    // 获取所有敌人
     getEnemies() {
         return this.enemies;
     }
 
-    // 清除所有敌人
+    // 清除所有敌人（技能清屏）：计入击毁
     clear() {
+        this.enemies.forEach(enemy => this.countResolved(enemy));
         this.enemies = [];
+        // 清屏后本波视为刷完，推进波次/结算
+        this.spawnedInWave = this.waves[this.wave - 1] || this.spawnedInWave;
     }
 
-    // 检查波次是否完成
+    // 全部波次刷完且场上无敌机
     isWaveComplete() {
-        return this.enemiesSpawned >= this.enemiesPerWave && this.enemies.length === 0;
+        return this.isAllResolved();
     }
 
-    // 获取当前波次
+    isAllResolved() {
+        return this.wave >= this.waves.length &&
+            this.spawnedInWave >= (this.waves[this.waves.length - 1] || 0) &&
+            this.enemies.length === 0;
+    }
+
+    // 击毁率 = 击毁 / 全关总数
+    getKillRatio() {
+        if (this.totalToSpawn === 0) return 1;
+        return this.killed / this.totalToSpawn;
+    }
+
     getWave() {
         return this.wave;
     }
 
-    // 生成BOSS
+    getTotalWaves() {
+        return this.waves.length;
+    }
+
+    // BOSS 由关卡流程在波次结束后触发，这里不再自动生成
     spawnBoss() {
-        if (this.wave % 5 === 0 && this.enemies.length === 0) {
-            return true;
-        }
         return false;
     }
-    
-    // 设置难度
+
+    // 动态难度：只调强度倍率，不再重置波次计数
     setDifficulty(difficulty) {
         this.difficulty = difficulty;
-        // 根据难度调整敌人生成参数
-        this.spawnInterval = Math.max(300, 1000 / difficulty);
-        this.enemiesPerWave = Math.floor(10 * difficulty);
     }
 }
 

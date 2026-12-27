@@ -6,10 +6,12 @@ class Player {
         this.y = 500;
         this.width = 50;
         this.height = 50;
-        this.speed = 5;
-        this.bulletSpeed = 8;
+        this.speed = 330; // 像素/秒（与帧率无关）
+        this.vx = 0;
+        this.vy = 0;
+        this.bulletSpeed = 11;
         this.bulletDamage = 1;
-        this.fireRate = 200; // 射速（毫秒）
+        this.fireRate = 130; // 射速（毫秒/发）
         this.lastFire = 0;
         this.lives = 3;
         this.shield = false;
@@ -18,20 +20,23 @@ class Player {
         this.level = 1;
         this.skillCooldown = 0;
         this.skillMaxCooldown = 5000; // 技能冷却（毫秒）
+        this.weaponLevel = 1; // 火力等级 1-5，吃道具提升、受击下降
         this.powerups = {
             speed: 1,
             damage: 1,
             fireRate: 1
         };
         this.keys = {};
+        this.mouseTarget = null; // 鼠标/触摸跟随目标 {x, y}（画布坐标，战机中心）
         this.isAutoShoot = true;
-        this.type = type; // 战机类型：default, blaster, lightning
+        this.type = type; // 战机类型：default, power, speed
         this.image = null;
         this.loadImage();
-        // 特效相关
+        // 受击特效与无敌
         this.hitEffect = false;
         this.hitEffectTimer = 0;
-        this.hitEffectDuration = 500; // 受击效果持续时间（毫秒）
+        this.hitEffectDuration = 500;
+        this.invincibleTimer = 0; // 受击后无敌（毫秒）
     }
 
     // 加载战机图片
@@ -56,10 +61,15 @@ class Player {
     init() {
         this.x = 400 - 25;
         this.y = 500;
+        this.vx = 0;
+        this.vy = 0;
         this.lives = 3;
         this.score = 0;
         this.level = 1;
         this.skillCooldown = 0;
+        this.weaponLevel = 1;
+        this.mouseTarget = null;
+        this.invincibleTimer = 0;
         this.powerups = {
             speed: 1,
             damage: 1,
@@ -67,33 +77,32 @@ class Player {
         };
         this.shield = false;
         this.shieldTime = 0;
-        this.loadImage(); // 重新加载图片
+        this.loadImage();
     }
 
     // 更新玩家状态
     update(deltaTime, bulletManager) {
-        // 处理移动
-        this.handleMovement();
-        
-        // 处理自动射击
+        this.handleMovement(deltaTime);
+
         if (this.isAutoShoot) {
             this.autoShoot(deltaTime, bulletManager);
         }
-        
-        // 更新护盾
+
         if (this.shield) {
             this.shieldTime -= deltaTime;
             if (this.shieldTime <= 0) {
                 this.shield = false;
             }
         }
-        
-        // 更新技能冷却
+
         if (this.skillCooldown > 0) {
             this.skillCooldown -= deltaTime;
         }
-        
-        // 更新受击特效
+
+        if (this.invincibleTimer > 0) {
+            this.invincibleTimer -= deltaTime;
+        }
+
         if (this.hitEffect) {
             this.hitEffectTimer += deltaTime;
             if (this.hitEffectTimer >= this.hitEffectDuration) {
@@ -103,24 +112,52 @@ class Player {
         }
     }
 
-    // 处理移动
-    handleMovement() {
-        if (this.keys['ArrowLeft'] || this.keys['a'] || this.keys['A']) {
-            this.x -= this.speed * this.powerups.speed;
+    // 处理移动：键盘带加速度平滑；鼠标/触摸目标平滑跟随
+    handleMovement(deltaTime) {
+        const dt = Math.min(deltaTime, 50) / 1000;
+        const maxSpeed = this.speed * this.powerups.speed;
+        let ax = 0, ay = 0;
+        if (this.keys['ArrowLeft'] || this.keys['a'] || this.keys['A']) ax -= 1;
+        if (this.keys['ArrowRight'] || this.keys['d'] || this.keys['D']) ax += 1;
+        if (this.keys['ArrowUp'] || this.keys['w'] || this.keys['W']) ay -= 1;
+        if (this.keys['ArrowDown'] || this.keys['s'] || this.keys['S']) ay += 1;
+
+        if (ax !== 0 || ay !== 0) {
+            // 键盘操作时取消鼠标跟随
+            this.mouseTarget = null;
+            const len = Math.hypot(ax, ay);
+            // 加速度平滑：速度向目标速度靠拢，起步/停步不窜
+            const blend = Math.min(1, dt * 14);
+            this.vx += (ax / len * maxSpeed - this.vx) * blend;
+            this.vy += (ay / len * maxSpeed - this.vy) * blend;
+            this.x += this.vx * dt;
+            this.y += this.vy * dt;
+        } else if (this.mouseTarget) {
+            // 鼠标跟随：指数插值，越接近越慢，手感细腻
+            const tx = this.mouseTarget.x - this.width / 2;
+            const ty = this.mouseTarget.y - this.height / 2;
+            const blend = Math.min(1, dt * 16);
+            this.x += (tx - this.x) * blend;
+            this.y += (ty - this.y) * blend;
+            this.vx = 0;
+            this.vy = 0;
+        } else {
+            // 无输入时速度衰减
+            const decay = Math.max(0, 1 - dt * 12);
+            this.vx *= decay;
+            this.vy *= decay;
+            this.x += this.vx * dt;
+            this.y += this.vy * dt;
         }
-        if (this.keys['ArrowRight'] || this.keys['d'] || this.keys['D']) {
-            this.x += this.speed * this.powerups.speed;
-        }
-        if (this.keys['ArrowUp'] || this.keys['w'] || this.keys['W']) {
-            this.y -= this.speed * this.powerups.speed;
-        }
-        if (this.keys['ArrowDown'] || this.keys['s'] || this.keys['S']) {
-            this.y += this.speed * this.powerups.speed;
-        }
-        
+
         // 限制在屏幕内
         this.x = Math.max(0, Math.min(800 - this.width, this.x));
         this.y = Math.max(0, Math.min(600 - this.height, this.y));
+    }
+
+    // 设置鼠标/触摸跟随目标（画布坐标）
+    setMouseTarget(x, y) {
+        this.mouseTarget = { x: x, y: y };
     }
 
     // 自动射击
@@ -132,22 +169,39 @@ class Player {
         }
     }
 
-    // 射击
+    // 射击：按火力等级多路弹道
     shoot(bulletManager) {
-        const bulletX = this.x + this.width / 2 - 2.5;
-        const bulletY = this.y - 10;
-        
-        // 播放射击音效
+        if (!bulletManager) return;
         if (window.AudioManager) {
             window.AudioManager.playSound('shoot');
         }
-        
-        // 直接添加子弹到管理器
-        if (bulletManager) {
-            bulletManager.addBullet(bulletX, bulletY, 'player', {
-                damage: this.bulletDamage * this.powerups.damage,
-                speed: this.bulletSpeed
-            });
+        const cx = this.x + this.width / 2;
+        const top = this.y - 8;
+        const damage = this.bulletDamage * this.powerups.damage;
+        const mk = (dx, vx) => bulletManager.addBullet(cx + dx - 3, top, 'player', {
+            damage: damage,
+            speed: this.bulletSpeed,
+            vx: vx || 0,
+            width: 6,
+            height: 18,
+            color: '#7dd3fc'
+        });
+        switch (this.weaponLevel) {
+            case 1:
+                mk(0, 0);
+                break;
+            case 2:
+                mk(-11, 0); mk(11, 0);
+                break;
+            case 3:
+                mk(0, 0); mk(-14, -1.6); mk(14, 1.6);
+                break;
+            case 4:
+                mk(-11, 0); mk(11, 0); mk(-18, -2.2); mk(18, 2.2);
+                break;
+            default: // 5 级满火力
+                mk(0, 0); mk(-13, -1.4); mk(13, 1.4); mk(-20, -2.8); mk(20, 2.8);
+                break;
         }
     }
 
@@ -155,62 +209,55 @@ class Player {
     useSkill(game) {
         if (this.skillCooldown <= 0) {
             this.skillCooldown = this.skillMaxCooldown;
-            
-            // 播放技能音效
+
             if (window.AudioManager) {
                 window.AudioManager.playSound('skill');
             }
-            
-            // 清屏技能：清除所有敌人和子弹
+
+            // 清屏技能：清除所有敌人和敌弹（BOSS 不秒杀，只受重创）
             if (game) {
-                // 清除敌人
                 game.enemyManager.clear();
-                // 清除BOSS
-                game.bossManager.clear();
-                // 清除敌人子弹
+                if (game.bossManager.isBossActive()) {
+                    game.bossManager.getBoss().takeDamage(30);
+                }
                 const bullets = game.bulletManager.getBullets();
                 for (let i = bullets.length - 1; i >= 0; i--) {
                     if (bullets[i].type === 'enemy') {
                         bullets[i].destroy();
                     }
                 }
-                // 创建爆炸效果
                 game.createExplosion(400, 300, 200);
             }
-            
+
             return true;
         }
         return false;
     }
 
-    // 投降技能
+    // 投降
     surrender() {
-        // 播放游戏结束音效
         if (window.AudioManager) {
             window.AudioManager.playSound('gameOver');
         }
-        
         return true;
     }
 
-    // 受到伤害
+    // 受到伤害：返回是否实际扣血（护盾/无敌时为 false）
     takeDamage(damage) {
-        if (this.shield) {
-            // 护盾吸收伤害
+        if (this.shield || this.invincibleTimer > 0) {
             return false;
         }
-        
+
         this.lives -= damage;
-        
-        // 触发受击特效
         this.hitEffect = true;
         this.hitEffectTimer = 0;
-        
-        // 播放击中音效
+        this.invincibleTimer = 1500; // 1.5 秒无敌闪烁
+        if (this.weaponLevel > 1) this.weaponLevel--; // 受击掉火力
+
         if (window.AudioManager) {
             window.AudioManager.playSound('hit');
         }
-        
+
         return true;
     }
 
@@ -218,80 +265,56 @@ class Player {
     collectPowerup(powerup) {
         switch (powerup.type) {
             case 'speed':
-                this.powerups.speed += 0.2;
+                this.powerups.speed = Math.min(1.6, this.powerups.speed + 0.15);
                 break;
             case 'damage':
                 this.powerups.damage += 0.5;
+                if (this.weaponLevel < 5) this.weaponLevel++;
                 break;
             case 'fireRate':
-                this.powerups.fireRate += 0.2;
+                this.powerups.fireRate = Math.min(2, this.powerups.fireRate + 0.25);
+                if (this.weaponLevel < 5) this.weaponLevel++;
                 break;
             case 'shield':
                 this.shield = true;
-                this.shieldTime = 5000; // 5秒护盾
+                this.shieldTime = 6000; // 6秒护盾
                 break;
             case 'life':
                 this.lives += 1;
                 break;
             case 'score':
-                // 分数加倍效果
                 this.score *= 2;
                 break;
         }
-        
-        // 播放道具收集音效
+
         if (window.AudioManager) {
             window.AudioManager.playSound('powerup');
         }
     }
 
-    // 增加分数
     addScore(points) {
         this.score += points;
     }
 
-    // 升级
     levelUp() {
         this.level += 1;
-        // 每升一级提升基础属性
-        this.speed += 0.2;
+        this.speed += 12;
         this.bulletDamage += 0.5;
-        this.fireRate -= 10; // 减少射击间隔
+        this.fireRate = Math.max(80, this.fireRate - 8);
     }
 
     // 绘制玩家
     draw(ctx) {
-        // 绘制飞机图片
-        if (this.image && this.image.complete) {
-            if (this.hitEffect) {
-                // 受击时显示红色闪烁效果
-                ctx.save();
-                ctx.globalAlpha = 0.7;
-                ctx.filter = 'hue-rotate(90deg) saturate(200%) brightness(150%)';
-                ctx.drawImage(this.image, this.x, this.y, this.width, this.height);
-                ctx.restore();
-            } else {
-                ctx.drawImage(this.image, this.x, this.y, this.width, this.height);
-            }
+        // 无敌期间闪烁
+        if (this.invincibleTimer > 0 && Math.floor(this.invincibleTimer / 120) % 2 === 0) {
+            ctx.save();
+            ctx.globalAlpha = 0.35;
+            this.drawBody(ctx);
+            ctx.restore();
         } else {
-            // 绘制备用几何图形
-            if (this.hitEffect) {
-                ctx.fillStyle = '#ef4444';
-            } else {
-                ctx.fillStyle = '#38bdf8';
-            }
-            ctx.beginPath();
-            ctx.moveTo(this.x + this.width / 2, this.y);
-            ctx.lineTo(this.x, this.y + this.height);
-            ctx.lineTo(this.x + this.width, this.y + this.height);
-            ctx.closePath();
-            ctx.fill();
-            
-            // 绘制飞机细节
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(this.x + this.width / 2 - 5, this.y + 10, 10, 20);
+            this.drawBody(ctx);
         }
-        
+
         // 绘制护盾
         if (this.shield) {
             ctx.save();
@@ -307,32 +330,51 @@ class Player {
         }
     }
 
-    // 处理键盘按下
-    onKeyDown(key) {
-        this.keys[key] = true;
-        
-        // 空格键手动射击
-        if (key === ' ' && !this.isAutoShoot) {
-            this.shoot();
-        }
-        
-        // Q键使用技能
-        if (key === 'q') {
-            this.useSkill();
-        }
-        
-        // E键投降
-        if (key === 'e') {
-            this.surrender();
+    drawBody(ctx) {
+        // 引擎尾焰
+        ctx.save();
+        const flame = 10 + Math.random() * 10;
+        ctx.fillStyle = 'rgba(251, 146, 60, 0.85)';
+        ctx.beginPath();
+        ctx.moveTo(this.x + this.width / 2 - 6, this.y + this.height);
+        ctx.lineTo(this.x + this.width / 2, this.y + this.height + flame);
+        ctx.lineTo(this.x + this.width / 2 + 6, this.y + this.height);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        if (this.image && this.image.complete && this.image.naturalWidth > 0) {
+            if (this.hitEffect) {
+                ctx.save();
+                ctx.globalAlpha = 0.85;
+                ctx.filter = 'hue-rotate(90deg) saturate(200%) brightness(150%)';
+                ctx.drawImage(this.image, this.x, this.y, this.width, this.height);
+                ctx.restore();
+            } else {
+                ctx.drawImage(this.image, this.x, this.y, this.width, this.height);
+            }
+        } else {
+            ctx.fillStyle = this.hitEffect ? '#ef4444' : '#38bdf8';
+            ctx.beginPath();
+            ctx.moveTo(this.x + this.width / 2, this.y);
+            ctx.lineTo(this.x, this.y + this.height);
+            ctx.lineTo(this.x + this.width, this.y + this.height);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(this.x + this.width / 2 - 5, this.y + 10, 10, 20);
         }
     }
 
-    // 处理键盘松开
+    onKeyDown(key) {
+        this.keys[key] = true;
+    }
+
     onKeyUp(key) {
         this.keys[key] = false;
     }
 
-    // 获取玩家矩形
     getRect() {
         return {
             x: this.x,
@@ -342,12 +384,10 @@ class Player {
         };
     }
 
-    // 检查是否存活
     isAlive() {
         return this.lives > 0;
     }
 
-    // 获取技能冷却百分比
     getSkillCooldownPercent() {
         return Math.max(0, this.skillCooldown / this.skillMaxCooldown);
     }
