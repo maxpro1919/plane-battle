@@ -47,11 +47,12 @@ class Enemy {
     // 更新敌人状态
     update(deltaTime, playerX) {
         if (!this.active) return null;
-        this.age++;
-        if (this.hitFlash > 0) this.hitFlash--;
+        const frameScale = deltaTime / 16.667; // 60fps 基准帧
+        this.age += frameScale;
+        if (this.hitFlash > 0) this.hitFlash -= frameScale;
 
-        // 处理移动
-        this.handleMovement(playerX);
+        // 处理移动（速度按像素/帧标定，乘 frameScale 与帧率无关）
+        this.handleMovement(playerX, frameScale);
 
         // 检查是否逃出屏幕底部：标记 escaped，不计入击毁
         if (this.y > 600 + this.height) {
@@ -84,35 +85,35 @@ class Enemy {
     }
 
     // 处理移动
-    handleMovement(playerX) {
+    handleMovement(playerX, frameScale = 1) {
         switch (this.movementPattern) {
             case 'straight':
-                this.y += this.speed;
+                this.y += this.speed * frameScale;
                 break;
             case 'zigzag':
                 // 蛇形：沿中心线正弦摆动
-                this.y += this.speed;
+                this.y += this.speed * frameScale;
                 this.x = this.baseX + Math.sin(this.age * this.sineFreq) * this.sineAmp;
                 break;
             case 'tracking':
-                this.y += this.speed;
+                this.y += this.speed * frameScale;
                 if (playerX > this.x + this.width / 2) {
-                    this.x += this.speed * 0.45;
+                    this.x += this.speed * 0.45 * frameScale;
                 } else if (playerX < this.x + this.width / 2) {
-                    this.x -= this.speed * 0.45;
+                    this.x -= this.speed * 0.45 * frameScale;
                 }
                 break;
             case 'dive':
                 // 俯冲：先慢速入场，到达高度后加速冲向玩家
                 if (this.y < 160) {
-                    this.y += this.speed;
+                    this.y += this.speed * frameScale;
                     this.baseX = this.x;
                 } else {
-                    this.y += this.speed * 2.4;
+                    this.y += this.speed * 2.4 * frameScale;
                     if (playerX > this.x + this.width / 2) {
-                        this.x += this.speed * 0.9;
+                        this.x += this.speed * 0.9 * frameScale;
                     } else if (playerX < this.x + this.width / 2) {
-                        this.x -= this.speed * 0.9;
+                        this.x -= this.speed * 0.9 * frameScale;
                     }
                 }
                 break;

@@ -14,15 +14,17 @@ class Bullet {
         this.active = true;
     }
 
-    update() {
+    // frameScale = deltaTime/16.667：速度仍按 60fps 像素/帧标定，
+    // 实际位移与帧率无关（等价像素/秒 = speed*60）
+    update(frameScale = 1) {
         if (!this.active) return;
 
         if (this.type === 'player') {
-            this.y -= this.speed;
+            this.y -= this.speed * frameScale;
         } else {
-            this.y += this.speed;
+            this.y += this.speed * frameScale;
         }
-        this.x += this.vx;
+        this.x += this.vx * frameScale;
 
         if (this.y < -this.height || this.y > 600 + this.height || this.x < -20 || this.x > 820) {
             this.active = false;
@@ -69,10 +71,10 @@ class BulletManager {
         this.bullets.push(new Bullet(x, y, type, options));
     }
 
-    update() {
+    update(frameScale = 1) {
         for (let i = this.bullets.length - 1; i >= 0; i--) {
             const bullet = this.bullets[i];
-            bullet.update();
+            bullet.update(frameScale);
             if (!bullet.isActive()) {
                 this.bullets.splice(i, 1);
             }

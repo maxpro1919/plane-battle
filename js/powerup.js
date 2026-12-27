@@ -39,10 +39,10 @@ class Powerup {
         }
     }
 
-    update() {
+    update(frameScale = 1) {
         if (!this.active) return;
-        this.age++;
-        this.y += this.speed;
+        this.age += frameScale;
+        this.y += this.speed * frameScale;
         if (this.y > 600 + this.height) {
             this.active = false;
         }
@@ -109,10 +109,10 @@ class PowerupManager {
         this.powerups.push(new Powerup(type, x, y, options));
     }
 
-    update() {
+    update(frameScale = 1) {
         for (let i = this.powerups.length - 1; i >= 0; i--) {
             const powerup = this.powerups[i];
-            powerup.update();
+            powerup.update(frameScale);
             if (!powerup.isActive()) {
                 this.powerups.splice(i, 1);
             }

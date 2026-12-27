@@ -179,12 +179,12 @@ function createParticles(x, y, count = 10, options = {}) {
 }
 
 // 更新粒子系统
-function updateParticles(particles) {
+function updateParticles(particles, frameScale = 1) {
     for (let i = particles.length - 1; i >= 0; i--) {
         const particle = particles[i];
-        particle.x += particle.vx;
-        particle.y += particle.vy;
-        particle.life--;
+        particle.x += particle.vx * frameScale;
+        particle.y += particle.vy * frameScale;
+        particle.life -= frameScale;
         particle.alpha = particle.life / 60;
         
         if (particle.life <= 0) {

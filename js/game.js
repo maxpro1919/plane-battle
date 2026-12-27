@@ -479,12 +479,14 @@ class Game {
     }
 
     // 游戏循环
-    gameLoop() {
+    gameLoop(currentTime = performance.now()) {
         if (!this.isRunning) return;
-        
-        const currentTime = performance.now();
-        const deltaTime = Math.min(currentTime - this.lastTime, 50);
+
+        // rAF 时间戳驱动；dt 钳制在 [0, 34]ms（约 2 帧），
+        // 卡顿/切后台回来不瞬移，30fps 设备仍按真实时间推进
+        const deltaTime = Math.max(0, Math.min(currentTime - this.lastTime, 34));
         this.lastTime = currentTime;
+        this.frameScale = deltaTime / 16.667; // 60fps 基准帧，供像素/帧实体换算
         
         if (!this.isPaused) {
             try {
@@ -496,13 +498,13 @@ class Game {
             } catch (error) {
                 console.error('游戏循环错误:', error);
                 // 即使出错也要继续游戏循环
-                this.animationId = requestAnimationFrame(() => this.gameLoop());
+                this.animationId = requestAnimationFrame((ts) => this.gameLoop(ts));
                 return;
             }
         }
         
         // 继续游戏循环
-        this.animationId = requestAnimationFrame(() => this.gameLoop());
+        this.animationId = requestAnimationFrame((ts) => this.gameLoop(ts));
     }
 
     // 更新游戏状态
@@ -525,7 +527,7 @@ class Game {
         }
         
         // 更新子弹
-        this.bulletManager.update();
+        this.bulletManager.update(this.frameScale);
         
         // 更新敌人
         const playerX = this.isTwoPlayer ? (this.player.x + this.player2.x) / 2 : this.player.x + this.player.width / 2;
@@ -593,14 +595,15 @@ class Game {
         }
 
         // 更新道具（含向玩家磁吸）
-        this.powerupManager.update();
+        this.powerupManager.update(this.frameScale);
         this.powerupManager.getPowerups().forEach(p => {
             const dx = (this.player.x + this.player.width / 2) - (p.x + p.width / 2);
             const dy = (this.player.y + this.player.height / 2) - (p.y + p.height / 2);
             const dist = Math.hypot(dx, dy);
             if (dist < 130 && dist > 1) {
-                p.x += dx / dist * 3.2;
-                p.y += dy / dist * 3.2;
+                // 磁吸 192 像素/秒（原 3.2 像素/帧 @60fps）
+                p.x += dx / dist * 192 * deltaTime / 1000;
+                p.y += dy / dist * 192 * deltaTime / 1000;
             }
         });
 
@@ -630,10 +633,10 @@ class Game {
         }
 
         // 更新爆炸效果
-        this.updateExplosions();
+        this.updateExplosions(this.frameScale);
 
         // 更新粒子效果
-        this.updateParticles();
+        this.updateParticles(this.frameScale);
 
         // 检测碰撞
         this.detectCollisions();
@@ -841,7 +844,7 @@ class Game {
         if (!this.stars.length) this.initStars();
         this.ctx.fillStyle = '#ffffff';
         this.stars.forEach(star => {
-            star.y += star.speed;
+            star.y += star.speed * (this.frameScale || 1);
             if (star.y > 600) { star.y = -2; star.x = Math.random() * 800; }
             this.ctx.globalAlpha = 0.35 + star.speed / 3;
             this.ctx.fillRect(star.x, star.y, star.size, star.size);
@@ -1198,11 +1201,11 @@ class Game {
     }
 
     // 检测爆炸效果
-    updateExplosions() {
+    updateExplosions(frameScale = 1) {
         for (let i = this.explosions.length - 1; i >= 0; i--) {
             const explosion = this.explosions[i];
-            explosion.size = Math.min(explosion.maxSize, explosion.size + explosion.speed);
-            explosion.alpha -= 0.035;
+            explosion.size = Math.min(explosion.maxSize, explosion.size + explosion.speed * frameScale);
+            explosion.alpha -= 0.035 * frameScale;
             
             if (explosion.alpha <= 0) {
                 this.explosions.splice(i, 1);
@@ -1354,8 +1357,8 @@ class Game {
     }
 
     // 更新粒子效果
-    updateParticles() {
-        Utils.updateParticles(this.particles);
+    updateParticles(frameScale = 1) {
+        Utils.updateParticles(this.particles, frameScale);
     }
 
     // 绘制粒子效果

@@ -61,7 +61,7 @@ class Boss {
             this.moveTimer = 0;
         }
         
-        this.x += this.speed * this.moveDirection;
+        this.x += this.speed * this.moveDirection * (deltaTime / 16.667);
         
         // 限制在屏幕内
         this.x = Math.max(0, Math.min(800 - this.width, this.x));

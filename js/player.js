@@ -126,24 +126,36 @@ class Player {
             // 键盘操作时取消鼠标跟随
             this.mouseTarget = null;
             const len = Math.hypot(ax, ay);
-            // 加速度平滑：速度向目标速度靠拢，起步/停步不窜
-            const blend = Math.min(1, dt * 14);
+            // 帧率无关的指数平滑：1-exp(-k*dt)，任意帧率下加速曲线一致。
+            // k=18：约 0.17s 达到 95% 目标速度，起步跟手又不窜。
+            const blend = 1 - Math.exp(-18 * dt);
             this.vx += (ax / len * maxSpeed - this.vx) * blend;
             this.vy += (ay / len * maxSpeed - this.vy) * blend;
             this.x += this.vx * dt;
             this.y += this.vy * dt;
         } else if (this.mouseTarget) {
-            // 鼠标跟随：指数插值，越接近越慢，手感细腻
+            // 鼠标跟随：帧率无关指数平滑。k=22 时时间常数约 45ms，
+            // 60fps 下每帧靠拢约 31%，跟手且无抖动；旧 dt*16 线性近似
+            // 在高刷屏靠拢偏慢、低帧率又过冲，手感随帧率漂移。
             const tx = this.mouseTarget.x - this.width / 2;
             const ty = this.mouseTarget.y - this.height / 2;
-            const blend = Math.min(1, dt * 16);
-            this.x += (tx - this.x) * blend;
-            this.y += (ty - this.y) * blend;
-            this.vx = 0;
-            this.vy = 0;
+            const prevX = this.x, prevY = this.y;
+            if (Math.hypot(tx - this.x, ty - this.y) < 0.5) {
+                this.x = tx;
+                this.y = ty;
+            } else {
+                const blend = 1 - Math.exp(-22 * dt);
+                this.x += (tx - this.x) * blend;
+                this.y += (ty - this.y) * blend;
+            }
+            // 记录实际速度，切回键盘时衔接不顿挫
+            if (dt > 0) {
+                this.vx = (this.x - prevX) / dt;
+                this.vy = (this.y - prevY) / dt;
+            }
         } else {
-            // 无输入时速度衰减
-            const decay = Math.max(0, 1 - dt * 12);
+            // 无输入时速度指数衰减（k=14，约 0.2s 停稳）
+            const decay = Math.exp(-14 * dt);
             this.vx *= decay;
             this.vy *= decay;
             this.x += this.vx * dt;
@@ -163,9 +175,11 @@ class Player {
     // 自动射击
     autoShoot(deltaTime, bulletManager) {
         this.lastFire += deltaTime;
-        if (this.lastFire >= this.fireRate / this.powerups.fireRate) {
+        const interval = this.fireRate / this.powerups.fireRate;
+        if (this.lastFire >= interval) {
             this.shoot(bulletManager);
-            this.lastFire = 0;
+            // 保留余量而非清零，射击节奏不随帧率抖动；钳制防卡顿后连发
+            this.lastFire = Math.min(this.lastFire - interval, interval);
         }
     }
 
