@@ -1,5 +1,7 @@
 # 飞机大战 + 粒子星云特效
 
+![Gameplay](plane-screenshot.png)
+
 非技术背景，独立从零完成。
 
 > A complete Canvas shoot-em-up (5 levels, boss fights, 2-player mode) plus an interactive particle nebula — pure HTML/CSS/JS, no framework. [Play online](https://maxpro1919.github.io/plane-battle/)
