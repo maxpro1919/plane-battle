@@ -5,12 +5,16 @@ class Bullet {
         this.x = x;
         this.y = y;
         this.type = type;
-        this.width = options.width || (type === 'player' ? 6 : 7);
-        this.height = options.height || (type === 'player' ? 18 : 14);
-        this.speed = options.speed || (type === 'player' ? 11 : 4.2);
-        this.vx = options.vx || 0; // 横向速度（散射弹道）
+        this.width = options.width || (type === 'player' ? 6 : 10);
+        this.height = options.height || (type === 'player' ? 18 : 10);
+        this.speed = options.speed || (type === 'player' ? 11 : 3.2);
+        // 向量速度（像素/帧@60fps）：弹幕需要任意方向。
+        // 未显式给 vy 时按旧语义：玩家弹向上、敌弹向下，speed 为速率。
+        this.vx = options.vx || 0;
+        this.vy = options.vy !== undefined ? options.vy
+            : (type === 'player' ? -this.speed : this.speed);
         this.damage = options.damage || 1;
-        this.color = options.color || (type === 'player' ? '#7dd3fc' : '#f472b6');
+        this.color = options.color || (type === 'player' ? '#7dd3fc' : '#e879f9');
         this.active = true;
     }
 
@@ -19,12 +23,8 @@ class Bullet {
     update(frameScale = 1) {
         if (!this.active) return;
 
-        if (this.type === 'player') {
-            this.y -= this.speed * frameScale;
-        } else {
-            this.y += this.speed * frameScale;
-        }
         this.x += this.vx * frameScale;
+        this.y += this.vy * frameScale;
 
         if (this.y < -this.height || this.y > 600 + this.height || this.x < -20 || this.x > 820) {
             this.active = false;
@@ -38,13 +38,24 @@ class Bullet {
         ctx.shadowColor = this.color;
         ctx.shadowBlur = 12;
         ctx.fillStyle = this.color;
-        ctx.beginPath();
-        ctx.roundRect(this.x, this.y, this.width, this.height, 3);
-        ctx.fill();
-        // 白色弹芯，更醒目
-        ctx.shadowBlur = 0;
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(this.x + this.width / 2 - 1, this.y + 2, 2, this.height - 4);
+        if (this.type === 'enemy') {
+            // 敌弹：品红大圆弹+白芯，弹幕中一眼可读（经典纵版做法）
+            ctx.beginPath();
+            ctx.arc(this.x + this.width / 2, this.y + this.height / 2, this.width / 2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(this.x + this.width / 2, this.y + this.height / 2, 2.2, 0, Math.PI * 2);
+            ctx.fill();
+        } else {
+            ctx.beginPath();
+            ctx.roundRect(this.x, this.y, this.width, this.height, 3);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(this.x + this.width / 2 - 1, this.y + 2, 2, this.height - 4);
+        }
         ctx.restore();
     }
 

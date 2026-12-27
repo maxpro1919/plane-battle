@@ -27,7 +27,10 @@ class Player {
             fireRate: 1
         };
         this.keys = {};
-        this.mouseTarget = null; // 鼠标/触摸跟随目标 {x, y}（画布坐标，战机中心）
+        this.dragLast = null; // 相对拖动的上一个指针位置（画布坐标）
+        // 活动区域：画布下 45%（y 顶边不得高于 600*0.55=330）。
+        // 约束出站位决策：上半屏是敌机/弹幕来源区，战机只能在下区找缝躲。
+        this.minY = 600 * 0.55;
         this.isAutoShoot = true;
         this.type = type; // 战机类型：default, power, speed
         this.image = null;
@@ -68,7 +71,7 @@ class Player {
         this.level = 1;
         this.skillCooldown = 0;
         this.weaponLevel = 1;
-        this.mouseTarget = null;
+        this.dragLast = null;
         this.invincibleTimer = 0;
         this.powerups = {
             speed: 1,
@@ -112,7 +115,7 @@ class Player {
         }
     }
 
-    // 处理移动：键盘带加速度平滑；鼠标/触摸目标平滑跟随
+    // 处理移动：键盘带加速度平滑；鼠标/触摸走相对拖动（见 dragTo）
     handleMovement(deltaTime) {
         const dt = Math.min(deltaTime, 50) / 1000;
         const maxSpeed = this.speed * this.powerups.speed;
@@ -123,8 +126,6 @@ class Player {
         if (this.keys['ArrowDown'] || this.keys['s'] || this.keys['S']) ay += 1;
 
         if (ax !== 0 || ay !== 0) {
-            // 键盘操作时取消鼠标跟随
-            this.mouseTarget = null;
             const len = Math.hypot(ax, ay);
             // 帧率无关的指数平滑：1-exp(-k*dt)，任意帧率下加速曲线一致。
             // k=18：约 0.17s 达到 95% 目标速度，起步跟手又不窜。
@@ -133,27 +134,7 @@ class Player {
             this.vy += (ay / len * maxSpeed - this.vy) * blend;
             this.x += this.vx * dt;
             this.y += this.vy * dt;
-        } else if (this.mouseTarget) {
-            // 鼠标跟随：帧率无关指数平滑。k=22 时时间常数约 45ms，
-            // 60fps 下每帧靠拢约 31%，跟手且无抖动；旧 dt*16 线性近似
-            // 在高刷屏靠拢偏慢、低帧率又过冲，手感随帧率漂移。
-            const tx = this.mouseTarget.x - this.width / 2;
-            const ty = this.mouseTarget.y - this.height / 2;
-            const prevX = this.x, prevY = this.y;
-            if (Math.hypot(tx - this.x, ty - this.y) < 0.5) {
-                this.x = tx;
-                this.y = ty;
-            } else {
-                const blend = 1 - Math.exp(-22 * dt);
-                this.x += (tx - this.x) * blend;
-                this.y += (ty - this.y) * blend;
-            }
-            // 记录实际速度，切回键盘时衔接不顿挫
-            if (dt > 0) {
-                this.vx = (this.x - prevX) / dt;
-                this.vy = (this.y - prevY) / dt;
-            }
-        } else {
+        } else if (!this.dragLast) {
             // 无输入时速度指数衰减（k=14，约 0.2s 停稳）
             const decay = Math.exp(-14 * dt);
             this.vx *= decay;
@@ -161,15 +142,38 @@ class Player {
             this.x += this.vx * dt;
             this.y += this.vy * dt;
         }
-
-        // 限制在屏幕内
-        this.x = Math.max(0, Math.min(800 - this.width, this.x));
-        this.y = Math.max(0, Math.min(600 - this.height, this.y));
+        this.clampToZone();
     }
 
-    // 设置鼠标/触摸跟随目标（画布坐标）
-    setMouseTarget(x, y) {
-        this.mouseTarget = { x: x, y: y };
+    // 活动区域钳制：x 全宽，y 只在下 45% 区域（顶边 >= 330）
+    clampToZone() {
+        this.x = Math.max(0, Math.min(800 - this.width, this.x));
+        this.y = Math.max(this.minY, Math.min(600 - this.height, this.y));
+    }
+
+    // 相对拖动（Sky Force 式）：按下记录指针位置，拖动时战机按
+    // 指针位移的 1.2 倍移动。1.2 倍让手指/鼠标不必大范围滑动就能
+    // 横穿下区，且战机不在指针正下方、不被手指遮挡；绝对跟随会
+    // 消除站位约束，是旧版"想去哪去哪没可玩性"的根源，已废弃。
+    startDrag(x, y) {
+        this.dragLast = { x: x, y: y };
+        this.vx = 0;
+        this.vy = 0;
+    }
+
+    dragTo(x, y) {
+        if (!this.dragLast) return;
+        const gain = 1.2;
+        this.x += (x - this.dragLast.x) * gain;
+        this.y += (y - this.dragLast.y) * gain;
+        this.dragLast = { x: x, y: y };
+        this.clampToZone();
+    }
+
+    endDrag() {
+        this.dragLast = null;
+        this.vx = 0;
+        this.vy = 0;
     }
 
     // 自动射击

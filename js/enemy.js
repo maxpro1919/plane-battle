@@ -17,6 +17,10 @@ class Enemy {
         // 首次射击随机错开，避免齐射
         this.lastFire = -Math.random() * this.fireRate;
         this.movementPattern = options.movementPattern || 'straight';
+        this.shotPattern = options.shotPattern || 'aimed'; // aimed|fan3|fan5|ring
+        this.bulletSpeed = options.bulletSpeed || 3.2; // 像素/帧@60fps，约192px/s可躲
+        this.flankDir = options.flankDir || 0; // 两侧包抄入场方向
+        this.shotCount = 0;
         this.hasPowerup = options.hasPowerup || false;
         this.powerupType = options.powerupType || null;
         this.active = true;
@@ -45,7 +49,7 @@ class Enemy {
     }
 
     // 更新敌人状态
-    update(deltaTime, playerX) {
+    update(deltaTime, playerX, playerY) {
         if (!this.active) return null;
         const frameScale = deltaTime / 16.667; // 60fps 基准帧
         this.age += frameScale;
@@ -77,7 +81,7 @@ class Enemy {
             this.lastFire += deltaTime;
             if (this.lastFire >= this.fireRate) {
                 this.lastFire = 0;
-                return this.shoot();
+                return this.shoot(playerX, playerY);
             }
         }
 
@@ -103,6 +107,13 @@ class Enemy {
                     this.x -= this.speed * 0.45 * frameScale;
                 }
                 break;
+            case 'flank':
+                // 两侧包抄：从侧边斜插向中线，到位后转直线下压
+                this.y += this.speed * 0.85 * frameScale;
+                if (Math.abs((this.x + this.width / 2) - 400) > 60) {
+                    this.x += this.flankDir * this.speed * 1.1 * frameScale;
+                }
+                break;
             case 'dive':
                 // 俯冲：先慢速入场，到达高度后加速冲向玩家
                 if (this.y < 160) {
@@ -118,18 +129,53 @@ class Enemy {
                 }
                 break;
         }
-        // 限制在画面横向范围内
-        this.x = Math.max(0, Math.min(800 - this.width, this.x));
+        // 限制在画面横向范围内（包抄入场允许短暂在屏外）
+        if (this.movementPattern !== 'flank' || this.y > 40) {
+            this.x = Math.max(0, Math.min(800 - this.width, this.x));
+        } else {
+            this.x = Math.max(-60, Math.min(800 - this.width + 60, this.x));
+        }
     }
 
-    // 射击
-    shoot() {
-        return {
-            x: this.x + this.width / 2 - 3.5,
-            y: this.y + this.height,
-            damage: this.damage,
-            speed: 4.2
-        };
+    // 射击：返回子弹描述数组 {x,y,vx,vy,damage}
+    // 弹速标定：玩家移速330px/s、下区高270px。瞄准弹3.2px/帧≈192px/s，
+    // 从屏中到玩家约1.2s，足够横移躲开；扇形/环形更慢，靠找缝隙。
+    shoot(playerX, playerY) {
+        const cx = this.x + this.width / 2;
+        const cy = this.y + this.height;
+        const px = (playerX !== undefined) ? playerX : 400;
+        const py = (playerY !== undefined) ? playerY : 520;
+        const base = Math.atan2(py - cy, px - cx); // 朝玩家的方向
+        const mk = (angle, speed) => ({
+            x: cx - 5, y: cy - 5,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            damage: this.damage
+        });
+        this.shotCount++;
+        switch (this.shotPattern) {
+            case 'fan3': {
+                const sp = this.bulletSpeed * 0.92;
+                return [-0.32, 0, 0.32].map(off => mk(base + off, sp));
+            }
+            case 'fan5': {
+                const sp = this.bulletSpeed * 0.9;
+                return [-0.48, -0.24, 0, 0.24, 0.48].map(off => mk(base + off, sp));
+            }
+            case 'ring': {
+                // 精英交替：环形与五扇形轮换，避免单一节奏被站桩破解
+                if (this.shotCount % 2 === 0) {
+                    const sp = this.bulletSpeed * 0.9;
+                    return [-0.48, -0.24, 0, 0.24, 0.48].map(off => mk(base + off, sp));
+                }
+                // 环形：整圈慢弹，缝隙靠站位；每轮旋转半个步距防站桩
+                const n = 10, sp = this.bulletSpeed * 0.72;
+                const rot = (this.shotCount % 2) * Math.PI / n;
+                return Array.from({ length: n }, (_, i) => mk(rot + i * Math.PI * 2 / n, sp));
+            }
+            default: // aimed 瞄准弹
+                return [mk(base, this.bulletSpeed)];
+        }
     }
 
     // 受到伤害
@@ -241,6 +287,8 @@ class EnemyManager {
         this.killed = 0;
         this.escaped = 0;
         this.formationCooldown = 0;
+        this.spawnEvents = 0;
+        this.formationIndex = 0;
     }
 
     init() {
@@ -253,6 +301,8 @@ class EnemyManager {
         this.killed = 0;
         this.escaped = 0;
         this.formationCooldown = 0;
+        this.spawnEvents = 0;
+        this.formationIndex = 0;
     }
 
     // 按关卡配置：waves=每波数量数组，spawnInterval=刷怪间隔(ms)，difficulty=强度倍率
@@ -264,15 +314,16 @@ class EnemyManager {
         this.enemiesPerWave = this.waves[0];
     }
 
-    update(deltaTime, playerX) {
+    update(deltaTime, playerX, playerY) {
         this.handleSpawning(deltaTime);
 
         const bullets = [];
         for (let i = this.enemies.length - 1; i >= 0; i--) {
             const enemy = this.enemies[i];
-            const bullet = enemy.update(deltaTime, playerX);
-            if (bullet) {
-                bullets.push(bullet);
+            const shot = enemy.update(deltaTime, playerX, playerY);
+            if (shot) {
+                if (Array.isArray(shot)) bullets.push(...shot);
+                else bullets.push(shot);
             }
             if (!enemy.isActive()) {
                 this.countResolved(enemy);
@@ -305,13 +356,15 @@ class EnemyManager {
             this.lastSpawn += deltaTime;
             if (this.lastSpawn >= this.spawnInterval) {
                 this.lastSpawn = 0;
-                // 偶尔编队入场：一排蛇形敌机
+                this.spawnEvents++;
+                // 编队脚本感：每第3次刷怪事件出一组编队（直线/V字/包抄轮换），
+                // 其余散兵填充。第1波也有直线编队但不开火，先教玩家读阵型。
                 const remaining = waveTarget - this.spawnedInWave;
-                if (this.wave >= 2 && remaining >= 4 && this.formationCooldown <= 0 && Math.random() < 0.35) {
-                    this.spawnFormation(4);
-                    this.spawnedInWave += 4;
-                    this.enemiesSpawned += 4;
-                    this.formationCooldown = 9000;
+                if (remaining >= 5 && this.spawnEvents % 3 === 0 && this.formationCooldown <= 0) {
+                    const n = this.spawnFormation(remaining);
+                    this.spawnedInWave += n;
+                    this.enemiesSpawned += n;
+                    this.formationCooldown = 4500;
                 } else {
                     this.spawnEnemy();
                     this.spawnedInWave++;
@@ -328,21 +381,74 @@ class EnemyManager {
         }
     }
 
-    // 编队入场：一排横向排开的蛇形敌机
-    spawnFormation(count) {
-        const spacing = 110;
-        const startX = 400 - (count - 1) * spacing / 2 - 21;
+    // 编队入场：直线 / V字 / 两侧包抄轮换，返回实际刷出数量
+    spawnFormation(remaining) {
+        const kinds = this.wave === 1 ? ['line', 'v'] : ['line', 'v', 'flank'];
+        const kind = kinds[this.formationIndex % kinds.length];
+        this.formationIndex++;
+        const d = this.difficulty;
+        const wave = this.wave;
+        // 编队成员强度随波次：1波不开火，2波瞄准弹，3波起扇形
+        const memberOpts = (extra) => Object.assign({
+            health: wave >= 3 ? 2 : 1,
+            speed: 1.85 * d,
+            canShoot: wave >= 2,
+            fireRate: 3800,
+            shotPattern: wave >= 3 ? 'fan3' : 'aimed',
+            bulletSpeed: 3.0
+        }, extra);
+        let count = 0;
+        if (kind === 'line') {
+            // 直线编队：5机横排同速下压，逼玩家选突破口
+            count = Math.min(5, remaining);
+            const spacing = 130;
+            const startX = 400 - (count - 1) * spacing / 2 - 21;
+            for (let i = 0; i < count; i++) {
+                this.enemies.push(new Enemy('normal', startX + i * spacing, -60,
+                    memberOpts({ movementPattern: 'straight', color: '#ff6b6b' })));
+            }
+        } else if (kind === 'v') {
+            // V字编队：领机居中靠前，两翼蛇形跟进
+            count = Math.min(5, remaining);
+            const offsets = [[0, 0], [-110, -70], [110, -70], [-220, -140], [220, -140]];
+            for (let i = 0; i < count; i++) {
+                const lead = i === 0;
+                this.enemies.push(new Enemy(lead ? 'normal' : 'weaver',
+                    400 - 21 + offsets[i][0], -60 + offsets[i][1],
+                    memberOpts({
+                        movementPattern: lead ? 'straight' : 'zigzag',
+                        sineAmp: 36, color: lead ? '#ff6b6b' : '#c084fc',
+                        points: lead ? 10 : 15
+                    })));
+            }
+        } else {
+            // 两侧包抄：左右各3机从侧边斜插中线，压缩玩家横移空间
+            count = Math.min(6, remaining);
+            for (let i = 0; i < count; i++) {
+                const left = i % 2 === 0;
+                const row = Math.floor(i / 2);
+                this.enemies.push(new Enemy('flanker',
+                    left ? -50 : 800 - 42 + 50, -40 - row * 90,
+                    memberOpts({
+                        movementPattern: 'flank', flankDir: left ? 1 : -1,
+                        color: '#fb923c', points: 20, speed: 2.0 * d
+                    })));
+            }
+        }
+        return count;
+    }
+
+    // BOSS 召唤小怪：不计入击毁率分母（counted 预置），但场上不清完不结算
+    spawnSummon(count) {
         for (let i = 0; i < count; i++) {
-            const enemy = new Enemy('weaver', startX + i * spacing, -60 - (i % 2) * 30, {
-                health: 1,
-                speed: 1.9,
-                movementPattern: 'zigzag',
-                sineAmp: 40,
-                color: '#c084fc',
-                points: 15,
-                canShoot: false
+            const x = 120 + i * (560 / Math.max(1, count - 1)) - 21;
+            const e = new Enemy('normal', x, -60, {
+                health: 1, speed: 2.0, movementPattern: 'straight',
+                color: '#ff6b6b', fireRate: 3600,
+                shotPattern: 'aimed', bulletSpeed: 3.1
             });
-            this.enemies.push(enemy);
+            e.counted = true;
+            this.enemies.push(e);
         }
     }
 
@@ -360,7 +466,7 @@ class EnemyManager {
             // 第1波：直线为主，少量蛇形，不开火或慢开火
             if (random < 0.7) {
                 enemyType = 'normal';
-                options = { health: 1, speed: 1.8 * d, movementPattern: 'straight', color: '#ff6b6b', fireRate: 4200 };
+                options = { health: 1, speed: 1.8 * d, movementPattern: 'straight', color: '#ff6b6b', fireRate: 4600, shotPattern: 'aimed', bulletSpeed: 2.9, canShoot: Math.random() < 0.55 };
             } else {
                 enemyType = 'weaver';
                 options = { health: 1, speed: 1.7 * d, movementPattern: 'zigzag', color: '#c084fc', points: 15, canShoot: false };
@@ -369,10 +475,10 @@ class EnemyManager {
             // 第2波：加入俯冲
             if (random < 0.45) {
                 enemyType = 'normal';
-                options = { health: 1, speed: 2 * d, movementPattern: 'straight', color: '#ff6b6b', fireRate: 3600 };
+                options = { health: 1, speed: 2 * d, movementPattern: 'straight', color: '#ff6b6b', fireRate: 3600, shotPattern: 'aimed', bulletSpeed: 3.1 };
             } else if (random < 0.75) {
                 enemyType = 'weaver';
-                options = { health: 2, speed: 1.8 * d, movementPattern: 'zigzag', color: '#c084fc', points: 15, fireRate: 4000 };
+                options = { health: 2, speed: 1.8 * d, movementPattern: 'zigzag', color: '#c084fc', points: 15, fireRate: 4200, shotPattern: 'fan3', bulletSpeed: 3.0 };
             } else {
                 enemyType = 'diver';
                 options = { health: 1, speed: 2.1 * d, movementPattern: 'dive', color: '#fb923c', points: 20, canShoot: false };
@@ -381,10 +487,10 @@ class EnemyManager {
             // 第3波起：加入追踪精英
             if (random < 0.35) {
                 enemyType = 'normal';
-                options = { health: 2, speed: 2.2 * d, movementPattern: 'straight', color: '#ff6b6b', fireRate: 3200 };
+                options = { health: 2, speed: 2.2 * d, movementPattern: 'straight', color: '#ff6b6b', fireRate: 3200, shotPattern: 'aimed', bulletSpeed: 3.3 };
             } else if (random < 0.6) {
                 enemyType = 'weaver';
-                options = { health: 2, speed: 2 * d, movementPattern: 'zigzag', color: '#c084fc', points: 15, fireRate: 3600 };
+                options = { health: 2, speed: 2 * d, movementPattern: 'zigzag', color: '#c084fc', points: 15, fireRate: 3800, shotPattern: 'fan3', bulletSpeed: 3.1 };
             } else if (random < 0.85) {
                 enemyType = 'diver';
                 options = { health: 2, speed: 2.3 * d, movementPattern: 'dive', color: '#fb923c', points: 20, canShoot: false };
@@ -392,7 +498,8 @@ class EnemyManager {
                 enemyType = 'elite';
                 options = {
                     health: Math.round(6 * d), speed: 1.6 * d, width: 56, height: 56,
-                    points: 50, movementPattern: 'tracking', color: '#f59e0b', fireRate: 2400
+                    points: 50, movementPattern: 'tracking', color: '#f59e0b', fireRate: 3000,
+                    shotPattern: 'ring', bulletSpeed: 3.2
                 };
             }
         }

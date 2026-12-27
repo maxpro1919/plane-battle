@@ -160,25 +160,32 @@ class Game {
                 y: (src.clientY - rect.top) * (this.canvas.height / rect.height)
             };
         };
-        this.canvas.addEventListener('mousemove', (e) => {
-            if (this.gameState === 'playing') {
-                const pos = canvasPos(e);
-                this.player.setMouseTarget(pos.x, pos.y);
+        // 相对拖动：按下后拖动，战机按指针位移1.2倍移动（见 Player.dragTo），
+        // 不再绝对跟随到鼠标位置。Pointer Events 统一鼠标/触摸。
+        this.dragging = false;
+        this.canvas.addEventListener('pointerdown', (e) => {
+            if (this.gameState !== 'playing') return;
+            const pos = canvasPos(e);
+            this.dragging = true;
+            this.player.startDrag(pos.x, pos.y);
+            if (this.canvas.setPointerCapture) {
+                try { this.canvas.setPointerCapture(e.pointerId); } catch (err) {}
             }
         });
+        this.canvas.addEventListener('pointermove', (e) => {
+            if (this.gameState !== 'playing' || !this.dragging) return;
+            const pos = canvasPos(e);
+            this.player.dragTo(pos.x, pos.y);
+        });
+        const endDrag = () => {
+            this.dragging = false;
+            this.player.endDrag();
+        };
+        this.canvas.addEventListener('pointerup', endDrag);
+        this.canvas.addEventListener('pointercancel', endDrag);
         this.canvas.addEventListener('touchmove', (e) => {
-            if (this.gameState === 'playing') {
-                e.preventDefault();
-                const pos = canvasPos(e);
-                this.player.setMouseTarget(pos.x, pos.y);
-            }
+            if (this.gameState === 'playing') e.preventDefault();
         }, { passive: false });
-        this.canvas.addEventListener('touchstart', (e) => {
-            if (this.gameState === 'playing') {
-                const pos = canvasPos(e);
-                this.player.setMouseTarget(pos.x, pos.y);
-            }
-        }, { passive: true });
 
         // 键盘事件
         document.addEventListener('keydown', (e) => this.handleKeyDown(e));
@@ -456,15 +463,25 @@ class Game {
 
     // 初始化滚动星空
     initStars() {
+        // 三层视差星空：远层慢而暗、近层快而亮带拖尾，营造纵版速度感。
+        // 近层 3.4px/帧≈204px/s，接近敌机下压速度，背景与玩法同频。
         this.stars = [];
-        for (let i = 0; i < 90; i++) {
-            this.stars.push({
-                x: Math.random() * 800,
-                y: Math.random() * 600,
-                size: Math.random() * 2 + 0.5,
-                speed: Math.random() * 1.6 + 0.4
-            });
-        }
+        const layers = [
+            { count: 70, speed: 0.45, size: 1.2, alpha: 0.35 },
+            { count: 45, speed: 1.5, size: 2, alpha: 0.6 },
+            { count: 22, speed: 3.4, size: 2.6, alpha: 0.95 }
+        ];
+        layers.forEach(layer => {
+            for (let i = 0; i < layer.count; i++) {
+                this.stars.push({
+                    x: Math.random() * 800,
+                    y: Math.random() * 600,
+                    size: layer.size * (0.7 + Math.random() * 0.6),
+                    speed: layer.speed * (0.85 + Math.random() * 0.3),
+                    alpha: layer.alpha
+                });
+            }
+        });
     }
 
     // 进入下一关
@@ -531,26 +548,17 @@ class Game {
         
         // 更新敌人
         const playerX = this.isTwoPlayer ? (this.player.x + this.player2.x) / 2 : this.player.x + this.player.width / 2;
-        const enemyBullets = this.enemyManager.update(deltaTime, playerX);
+        const playerY = this.isTwoPlayer ? (this.player.y + this.player2.y) / 2 : this.player.y + this.player.height / 2;
+        const enemyBullets = this.enemyManager.update(deltaTime, playerX, playerY);
         if (enemyBullets) {
             enemyBullets.forEach(bullet => {
-                if (Array.isArray(bullet)) {
-                    // BOSS子弹
-                    bullet.forEach(b => {
-                        this.bulletManager.addBullet(b.x, b.y, 'enemy', {
-                            damage: b.damage,
-                            speed: b.speed,
-                            color: '#ff6b6b'
-                        });
-                    });
-                } else {
-                    // 普通敌人子弹
-                    this.bulletManager.addBullet(bullet.x, bullet.y, 'enemy', {
-                        damage: bullet.damage,
-                        speed: bullet.speed,
-                        color: '#ff6b6b'
-                    });
-                }
+                this.bulletManager.addBullet(bullet.x, bullet.y, 'enemy', {
+                    damage: bullet.damage,
+                    vx: bullet.vx || 0,
+                    vy: bullet.vy,
+                    width: 10, height: 10,
+                    color: '#e879f9'
+                });
             });
         }
         
@@ -563,15 +571,25 @@ class Game {
         }
         
         // 更新BOSS
-        const bossResult = this.bossManager.update(deltaTime, playerX);
-        if (bossResult && bossResult.bullets) {
-            bossResult.bullets.forEach(bullet => {
+        const bossResult = this.bossManager.update(deltaTime, playerX, playerY);
+        if (bossResult) {
+            (bossResult.bullets || []).forEach(bullet => {
                 this.bulletManager.addBullet(bullet.x, bullet.y, 'enemy', {
                     damage: bullet.damage,
-                    speed: bullet.speed,
-                    color: '#ff0000'
+                    vx: bullet.vx || 0,
+                    vy: bullet.vy,
+                    width: 11, height: 11,
+                    color: '#f0abfc'
                 });
             });
+            if (bossResult.summon > 0) {
+                this.enemyManager.spawnSummon(bossResult.summon);
+            }
+            if (bossResult.phaseChanged) {
+                this.waveBanner = { text: '⚠ BOSS 狂暴 ⚠', timer: 0, duration: 1800 };
+                this.screenFlash = { alpha: 0.7, duration: 350, timer: 0 };
+                if (window.AudioManager) window.AudioManager.playSound('bossSpawn');
+            }
             
             if (bossResult.defeated) {
                 // BOSS被击败
@@ -845,11 +863,22 @@ class Game {
         this.ctx.fillStyle = '#ffffff';
         this.stars.forEach(star => {
             star.y += star.speed * (this.frameScale || 1);
-            if (star.y > 600) { star.y = -2; star.x = Math.random() * 800; }
-            this.ctx.globalAlpha = 0.35 + star.speed / 3;
-            this.ctx.fillRect(star.x, star.y, star.size, star.size);
+            if (star.y > 612) { star.y = -12; star.x = Math.random() * 800; }
+            this.ctx.globalAlpha = star.alpha !== undefined ? star.alpha : 0.6;
+            // 近层星画成竖线拖尾，速度感更强
+            const trail = star.speed > 2.5 ? star.speed * 4 : star.size;
+            this.ctx.fillRect(star.x, star.y, star.size, trail);
         });
         this.ctx.globalAlpha = 1;
+        // 活动区域上界提示线（下45%）：让约束可见，玩家知道能飞多高
+        this.ctx.save();
+        this.ctx.strokeStyle = 'rgba(56, 189, 248, 0.18)';
+        this.ctx.setLineDash([8, 8]);
+        this.ctx.beginPath();
+        this.ctx.moveTo(0, 330);
+        this.ctx.lineTo(800, 330);
+        this.ctx.stroke();
+        this.ctx.restore();
     }
 
     // 画布内 HUD：分数/生命/波次/击毁率/火力/技能/连击
