@@ -27,6 +27,12 @@
             </div>
             <div class="game-description">
                 <p>保卫地球，击退外星入侵者！</p>
+                <p class="controls-help">
+                    操作：鼠标移动 / 触摸拖动 / WASD / 方向键移动战机（自动开火）<br>
+                    Q 键释放清屏技能 · 空格暂停 · 吃道具升火力，受击掉火力<br>
+                    双人模式：玩家1 WASD+Q，玩家2 方向键+P<br>
+                    胜利条件：打完所有波次且击毁率 ≥ 60%（敌机逃逸不算击毁）
+                </p>
             </div>
         </div>
 
@@ -113,6 +119,7 @@
             <h2>关卡胜利！</h2>
             <div class="victory-score">得分: <span id="victory-score">0</span></div>
             <div class="victory-time">时间: <span id="victory-time">0</span></div>
+            <div class="victory-time">击毁率: <span id="victory-killrate">0%</span></div>
             <div class="menu-buttons">
                 <button id="next-level">下一关</button>
                 <button id="restart-level">重新开始</button>
@@ -147,7 +154,7 @@
 
         <!-- 游戏结束菜单 -->
         <div id="game-over" class="menu">
-            <h2>游戏结束</h2>
+            <h2 id="game-over-title">游戏结束</h2>
             <div class="final-score">最终得分: <span id="final-score">0</span></div>
             <div class="high-score">最高分: <span id="high-score">0</span></div>
             <div class="menu-buttons">
