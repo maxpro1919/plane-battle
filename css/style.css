@@ -388,35 +388,87 @@ button:active {
 .shake {
     animation: shake 0.3s ease-in-out;
 }
-/* === 视口适配与画布内 HUD（2026-12-27 改造） === */
-.menu {
-    max-height: 96vh;
-    overflow-y: auto;
+/* === 视口适配：整屏完整可见、不裁切、不滚动（2026-12-27 修复） === */
+/* 根源修复：.menu 是 absolute 却无 top/left 锚点，内容高于视口时上下被裁；
+   画布只约束 height 时 max-width 截断宽度会破坏 4:3 且仍可能溢出。 */
+html, body {
+    height: 100%;
 }
 
+body {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+}
+
+#game-container {
+    position: relative;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    padding: 8px;
+    overflow: hidden;
+}
+
+/* 所有菜单以视口中心为锚，宽高双约束，极端小屏才内部滚动兜底 */
+.menu {
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: min(800px, calc(100vw - 16px));
+    max-width: calc(100vw - 16px);
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+    padding: clamp(14px, 3vh, 30px);
+}
+
+/* 菜单间距随视口高度收缩，主菜单在矮屏也完整可见 */
+.game-title { margin-bottom: clamp(10px, 4vh, 50px); }
+h1 { font-size: clamp(34px, 9vh, 64px); }
+h2 { font-size: clamp(20px, 4.5vh, 28px); margin-bottom: clamp(10px, 3vh, 30px); }
+.menu-buttons {
+    gap: clamp(8px, 1.8vh, 15px);
+    margin-top: clamp(12px, 3vh, 30px);
+}
+.menu-buttons button { padding: clamp(9px, 1.8vh, 15px) 30px; }
+.game-description { margin-top: clamp(12px, 3.5vh, 40px); font-size: clamp(14px, 2.4vh, 18px); }
+.character-list, .level-list { margin-bottom: clamp(14px, 4vh, 40px); }
+
 .controls-help {
-    margin-top: 14px;
-    font-size: 14px;
-    line-height: 1.9;
+    margin-top: 10px;
+    font-size: clamp(12px, 2vh, 14px);
+    line-height: 1.65;
     color: #cbd5e1;
 }
 
 /* DOM 信息栏已由画布内 HUD 取代，保留元素供 JS 兼容写入 */
-.game-info {
-    display: none;
-}
+.game-info { display: none; }
 
+/* 游戏界面：画布 + 底部按钮纵向居中。
+   预留高度 = 容器上下 padding 16 + 按钮约 38 + 间距 8 + 画布边框 4 ≈ 66，取 76 留余量 */
 #game-play {
     width: auto;
-    max-width: 100vw;
+    max-width: calc(100vw - 16px);
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+    overflow: hidden;
+    padding: 0;
+}
+
+#game-play.active {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
 }
 
 #gameCanvas {
     display: block;
-    /* 高度不超过视口（预留底部按钮），宽度自适应保持 4:3 */
-    height: min(600px, calc(100vh - 84px));
-    width: auto;
-    max-width: 96vw;
+    /* 宽高双约束：不超过 800、不超过视口宽、且高度（宽*3/4）不超过视口高-预留 */
+    width: min(800px, calc(100vw - 16px), calc((100vh - 76px) * 4 / 3));
+    width: min(800px, calc(100vw - 16px), calc((100dvh - 76px) * 4 / 3));
+    height: auto;
     aspect-ratio: 4 / 3;
     margin: 0 auto;
     touch-action: none;
@@ -425,6 +477,7 @@ button:active {
 
 .game-controls {
     margin-top: 8px;
+    flex: none;
 }
 
 .game-controls button {
@@ -432,10 +485,24 @@ button:active {
     font-size: 15px;
 }
 
-@media (max-width: 850px) {
+/* 触屏控件固定在底部约 200px 高，画布额外预留避免被遮 */
+@media (pointer: coarse) {
     #gameCanvas {
-        width: 96vw;
-        height: auto;
-        max-height: calc(100vh - 84px);
+        width: min(800px, calc(100vw - 16px), calc((100vh - 216px) * 4 / 3));
+        width: min(800px, calc(100vw - 16px), calc((100dvh - 216px) * 4 / 3));
     }
+}
+
+/* 矮屏再压缩一档菜单，确保标题到操作说明一屏放下 */
+@media (max-height: 640px) {
+    .menu { padding: 12px 20px; }
+    h1 { font-size: 34px; margin-bottom: 4px; }
+    h2 { font-size: 19px; margin-bottom: 8px; }
+    .game-title { margin-bottom: 10px; }
+    .menu-buttons { gap: 8px; margin-top: 10px; }
+    .menu-buttons button { padding: 8px 24px; font-size: 15px; }
+    .game-description { margin-top: 10px; }
+    .controls-help { line-height: 1.5; margin-top: 6px; }
+    .character-item, .level-item { padding: 12px; }
+    .victory-score, .victory-time { margin: 10px 0; font-size: 20px; }
 }
