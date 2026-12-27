@@ -4,6 +4,11 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>飞机大战 - 星际守护者</title>
+    <meta name="description" content="Canvas 射击游戏：5 关 + BOSS + 双人模式，纯前端无框架，在线即玩。">
+    <meta property="og:title" content="飞机大战 - 星际守护者">
+    <meta property="og:description" content="5 关 + BOSS + 双人模式，纯前端 Canvas 游戏，在线即玩。">
+    <meta property="og:image" content="https://maxpro1919.github.io/plane-battle/plane-screenshot.png">
+    <meta property="og:type" content="website">
     <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -147,6 +152,7 @@
             <div class="high-score">最高分: <span id="high-score">0</span></div>
             <div class="menu-buttons">
                 <button id="play-again">再玩一次</button>
+                <button id="share-score">保存成绩图</button>
                 <button id="back-to-main">返回主菜单</button>
             </div>
         </div>
@@ -363,5 +369,26 @@
         });
     })();
     </script>
+<script>
+document.getElementById('share-score').addEventListener('click', function () {
+  var score = document.getElementById('final-score').textContent;
+  var high = document.getElementById('high-score').textContent;
+  var c = document.createElement('canvas'); c.width = 800; c.height = 450;
+  var x = c.getContext('2d');
+  var g = x.createLinearGradient(0, 0, 0, 450);
+  g.addColorStop(0, '#0a0a2e'); g.addColorStop(1, '#1a1a4e');
+  x.fillStyle = g; x.fillRect(0, 0, 800, 450);
+  for (var i = 0; i < 120; i++) { x.fillStyle = 'rgba(255,255,255,' + Math.random() + ')'; x.fillRect(Math.random() * 800, Math.random() * 450, 2, 2); }
+  x.textAlign = 'center'; x.fillStyle = '#fff';
+  x.font = 'bold 44px sans-serif'; x.fillText('飞机大战 · 星际守护者', 400, 110);
+  x.font = '28px sans-serif'; x.fillStyle = '#9fd8ff'; x.fillText('最终得分', 400, 190);
+  x.font = 'bold 96px sans-serif'; x.fillStyle = '#ffd54f'; x.fillText(score, 400, 300);
+  x.font = '24px sans-serif'; x.fillStyle = '#cfe8ff'; x.fillText('最高分 ' + high, 400, 355);
+  x.font = '20px sans-serif'; x.fillStyle = '#8fb8dd'; x.fillText('maxpro1919.github.io/plane-battle', 400, 410);
+  var a = document.createElement('a');
+  a.download = 'plane-battle-score-' + score + '.png';
+  a.href = c.toDataURL('image/png'); a.click();
+});
+</script>
 </body>
 </html>
